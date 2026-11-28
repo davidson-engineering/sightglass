@@ -148,7 +148,10 @@ def boxed(text: str, width: int, title: str = "") -> str:
     """Draw a box of total ``width`` around ``text``, with an optional title."""
     inner = width - 4
     heading = f" {title} " if title else ""
-    top = "┌─" + heading + "─" * max(width - 3 - len(heading), 0) + "┐"
+    room = max(width - 3, 0)
+    if visible_len(heading) > room:
+        heading = fit(heading, room)
+    top = "┌─" + heading + "─" * max(room - visible_len(heading), 0) + "┐"
     body = [f"│ {fit(line, inner)} │" for line in text.split("\n")]
     bottom = "└" + "─" * (width - 2) + "┘"
     return "\n".join([top, *body, bottom])
