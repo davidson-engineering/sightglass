@@ -410,3 +410,17 @@ def test_list_without_a_source_is_explained():
     done = _list("--list")
     assert done.returncode == 1
     assert "--list needs a source" in done.stderr
+
+
+def test_pipe_survives_an_empty_id():
+    process, url = run_cli(stdin=subprocess.PIPE)
+    try:
+        process.stdin.write("a=1\n")
+        process.stdin.write('{"": 5}\n')
+        process.stdin.write("b=2\n")
+        process.stdin.close()
+        time.sleep(0.5)
+        values = asyncio.run(snapshot(url))
+        assert values == {"a": "1", "b": "2"}
+    finally:
+        stop(process)
