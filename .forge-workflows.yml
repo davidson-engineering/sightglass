@@ -5,7 +5,7 @@ bot:
   credential: keychain item forgejo-mcp, stored with make secrets in claude-code-governance
 autonomy: file
 triage:
-  trusted: [matthew]
+  trusted: [claude-bot, matthew]
 format: structured
 labels:
   kind: { bug: bug, feature: enhancement, docs: documentation, security: security }
