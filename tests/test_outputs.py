@@ -533,5 +533,5 @@ def test_terminal_log_is_not_padded(monkeypatch):
 @pytest.mark.parametrize("body", [b'{"": 5}', b'{"x.": 5, "ok": 1}'])
 async def test_web_post_of_an_empty_id_part_is_not_a_server_error(client, body):
     response = await client.post("/update", data=body)
-    assert response.status < 500
+    assert response.status == 204
     assert client.monitor.rejected >= 1
