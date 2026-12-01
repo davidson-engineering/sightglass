@@ -546,3 +546,12 @@ def test_stop_after_the_monitor_ended_by_itself_is_quick_and_leaves_nothing():
     monitor.stop(timeout=2)
     assert time.perf_counter() - began < 1
     gc.collect()  # a task left pending would warn here, failing the test
+
+
+@pytest.mark.parametrize("bad", ["", "x.", ".y", "a..b"])
+def test_empty_id_parts_are_rejected_not_raised(bad):
+    monitor = make_monitor()
+    monitor.update({bad: 1, "ok": 2})
+    assert monitor["ok"].value == 2
+    assert monitor.rejected == 1
+    assert bad not in monitor

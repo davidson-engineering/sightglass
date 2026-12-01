@@ -229,6 +229,9 @@ class Monitor:
 
     def _create(self, key: str, value: Any) -> Element | None:
         """Create an element for an id seen for the first time."""
+        if "" in key.split("."):
+            self._reject(key, "empty id, or an empty part between dots")
+            return None
         if self.strict:
             self._reject(key, "no element with this id")
             return None
