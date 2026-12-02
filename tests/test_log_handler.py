@@ -105,3 +105,49 @@ def test_the_terminal_colours_warnings_and_errors():
     assert info == "INFO fine".ljust(40)
     assert warning == LEVEL_STYLES["warning"].apply("WARNING careful".ljust(40))
     assert error == LEVEL_STYLES["error"].apply("ERROR broken".ljust(40))
+
+
+def test_an_exception_is_one_line_ending_with_its_error(logger):
+    monitor = Monitor()
+    logger.addHandler(LogHandler(monitor))
+    try:
+        {}["missing"]
+    except KeyError:
+        logger.exception("job 42 failed")
+    logger.warning("after")
+    entries = list(monitor["log"].entries)
+    assert len(entries) == 2
+    assert entries[0].endswith(" ERROR job 42 failed (KeyError: 'missing')")
+    lines = monitor["log"].render(60).split("\n")
+    assert len(lines) == 2
+    assert "job 42 failed (KeyError: 'missing')" in lines[0]
+
+
+def test_a_record_of_several_lines_is_one_line(logger):
+    monitor = Monitor()
+    handler = LogHandler(monitor)
+    handler.setFormatter(logging.Formatter("[%(levelname)s] %(message)s"))
+    logger.addHandler(handler)
+    try:
+        raise ValueError("bad\nvalue")
+    except ValueError:
+        logger.error("first\n  second  part", exc_info=True)
+    (entry,) = monitor["log"].entries
+    assert (
+        entry.split(" ", 1)[1] == "[ERROR] first second  part (ValueError: bad value)"
+    )
+    logger.info("no error", exc_info=True)  # outside an except: nothing to add
+    assert monitor["log"].entries[-1].endswith("[INFO] no error")
+
+
+def test_other_handlers_still_get_the_traceback(logger):
+    import io
+
+    stream = io.StringIO()
+    logger.addHandler(LogHandler(Monitor()))
+    logger.addHandler(logging.StreamHandler(stream))
+    try:
+        {}["missing"]
+    except KeyError:
+        logger.exception("job 42 failed")
+    assert "Traceback (most recent call last)" in stream.getvalue()

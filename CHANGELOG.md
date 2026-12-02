@@ -10,6 +10,7 @@ described on the project's GitHub releases page.
 ### Fixed
 
 - An update with an empty id, or an id with an empty part between dots (`""`, `x.`, `.y`, `a..b`), no longer stops a dashboard fed through a pipe, or makes `POST /update` answer 500. The id is rejected and counted, as an id `strict` refuses is, and the rest of the update still applies.
+- `LogHandler` sends a logged exception as one line ending with its error, `ERROR job 42 failed (KeyError: 'missing')`, instead of the whole traceback, which filled a log panel with stack frames and cut the error off in the terminal. A message of several lines is joined into one. The program's other log handlers still get the traceback.
 
 ## [0.6.0] - 2026-11-27
 
