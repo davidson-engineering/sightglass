@@ -10,6 +10,7 @@ described on the project's GitHub releases page.
 ### Fixed
 
 - An update with an empty id, or an id with an empty part between dots (`""`, `x.`, `.y`, `a..b`), no longer stops a dashboard fed through a pipe, or makes `POST /update` answer 500. The id is rejected and counted, as an id `strict` refuses is, and the rest of the update still applies.
+- A `Client` whose dashboard comes back after an outage now delivers its backlog, in requests of up to 512 KiB, oldest first. Before, a backlog over 1 MiB was refused as too large and dropped whole, while `flush()` reported success. A dashboard that refuses a request as too large gets it in smaller parts; only a single update too large on its own is dropped, and logged.
 
 ## [0.6.0] - 2026-11-27
 
