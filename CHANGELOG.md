@@ -10,6 +10,7 @@ described on the project's GitHub releases page.
 ### Fixed
 
 - An update with an empty id, or an id with an empty part between dots (`""`, `x.`, `.y`, `a..b`), no longer stops a dashboard fed through a pipe, or makes `POST /update` answer 500. The id is rejected and counted, as an id `strict` refuses is, and the rest of the update still applies.
+- `sightglass --port` outside 0 to 65535 (with `--config` or `--demo` too) prints one error line instead of a traceback, and `WebDashboard(port=...)` raises `ValueError` for one.
 
 ## [0.6.0] - 2026-11-27
 
