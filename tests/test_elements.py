@@ -287,3 +287,12 @@ def test_sparkline_keeps_whole_numbers_whole():
     text = TextElement("load")
     text.update(0.0205078)
     assert text.to_json() == "0.0205078"
+
+
+def test_log_monitor_needs_a_line_to_show():
+    with pytest.raises(ValueError, match="lines must be at least 1, not 0"):
+        LogMonitor("g", lines=0)
+    log = LogMonitor("g", lines=1)
+    log.update("first")
+    log.update("second")
+    assert log.to_json() == "second"
