@@ -70,7 +70,7 @@ one screen with nothing to scroll.
 
 | `type` | Shows | Keys |
 | --- | --- | --- |
-| `trend` (the default) | `ids` against time: a primary plot and, optionally, a secondary one over another range | `ids` (id patterns, `*` for any characters), `mode` (`"lines"`, or `"heatmap"`, a row per id, for hundreds of ids), and the plots' settings below |
+| `trend` (the default) | `ids` against time: a primary plot and, optionally, a secondary one over another range | `ids` (id patterns, `*` for any characters, without spaces), `mode` (`"lines"`, or `"heatmap"`, a row per id, for hundreds of ids), and the plots' settings below |
 | `value` | one id's current value as large text | `id`, `units`, `precision` (decimals) |
 | `lamp` | one id as a light: on for `true`, non-zero and `"on"`, off otherwise | `id` |
 | `gauge` | one id as a bar between a minimum and a maximum, with the value above it | `id`, `min` (default 0), `max` (default 100), `units`, `precision` |

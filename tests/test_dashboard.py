@@ -153,7 +153,7 @@ def test_a_bad_config_says_what_is_wrong_in_one_line(tmp_path, text, message):
 def test_the_page_has_an_article_per_panel_with_its_plots(tmp_path):
     text = (
         'title = "A & B"\n'
-        + MINIMAL.replace("a.*", 'a.*\\" onload=\\"x')
+        + MINIMAL.replace("a.*", 'a.*\\"onload=\\"x')
         + 'title = "<b>"\n'
     )
     page = load(write(tmp_path, text)).page()

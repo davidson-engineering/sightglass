@@ -154,6 +154,12 @@ def _trend(table: dict[str, Any], where: str) -> dict[str, Any]:
         or not all(isinstance(i, str) and i for i in ids)
     ):
         raise ValueError(f"{where} needs ids, a list of id patterns")
+    for pattern in ids:  # the page would ask for each word as an id
+        if any(char.isspace() for char in pattern):
+            raise ValueError(
+                f"{where}: ids can't contain spaces; data-plot separates ids "
+                f"with them, not {pattern!r}"
+            )
     secondary = table.get("secondary", True)
     if not isinstance(secondary, bool):
         raise ValueError(f"secondary in {where} must be true or false")
