@@ -139,6 +139,10 @@ class WebDashboard:
     ) -> None:
         if fps <= 0:
             raise ValueError("fps must be positive")
+        if stale_after is not None and not (
+            stale_after > 0 and math.isfinite(stale_after)
+        ):
+            raise ValueError("stale_after must be a positive number of seconds")
         if page and html:
             raise ValueError("give a page file or html, not both")
         self.html = html

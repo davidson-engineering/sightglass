@@ -417,6 +417,12 @@ async def test_values_put_units_in_the_text_of_every_element(client):
     assert values["done"]["text"].endswith("%")
 
 
+@pytest.mark.parametrize("seconds", [0, -1, float("nan"), float("inf")])
+def test_stale_after_must_be_a_positive_number(seconds):
+    with pytest.raises(ValueError, match="stale_after must be a positive number"):
+        WebDashboard(stale_after=seconds)
+
+
 def test_open_browser_opens_the_dashboard_once_it_is_up(monkeypatch):
     opened = []
     monkeypatch.setattr("webbrowser.open", opened.append)
