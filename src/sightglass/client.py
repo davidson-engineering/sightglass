@@ -25,6 +25,7 @@ import json
 import logging
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Mapping
 from typing import Any, Self
@@ -38,7 +39,8 @@ class Client:
     """Sends updates to a :class:`~sightglass.WebDashboard` over HTTP.
 
     Args:
-        url: the dashboard's address (as printed when it starts).
+        url: the dashboard's address (as printed when it starts), with
+            ``http://`` or ``https://``; anything else raises ValueError.
         token: the dashboard's ``token``, if it has one.
         interval: seconds to gather updates before each send.
         max_pending: updates kept while the dashboard is unreachable; the
@@ -175,7 +177,8 @@ def send(
     token: str | None = None,
     timeout: float = 5.0,
 ) -> None:
-    """Send one ``{id: value}`` mapping now, raising ConnectionError on failure."""
+    """Send one ``{id: value}`` mapping now, raising ConnectionError on failure
+    (ValueError for a URL without ``http://`` or ``https://``)."""
     target = _update_url(url)
     try:
         _post(target, [dict(updates)], token, timeout)
@@ -186,6 +189,12 @@ def send(
 
 
 def _update_url(url: str) -> str:
+    """The dashboard's ``POST /update`` address. A URL that could never work
+    (``localhost:8080``, ``ftp://x``) raises ValueError now, rather than
+    being retried for as long as the program runs."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+        raise ValueError(f"the dashboard's URL needs http:// or https://, not {url!r}")
     url = url.rstrip("/")
     return url if url.endswith("/update") else f"{url}/update"
 
