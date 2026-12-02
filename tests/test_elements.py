@@ -287,3 +287,12 @@ def test_sparkline_keeps_whole_numbers_whole():
     text = TextElement("load")
     text.update(0.0205078)
     assert text.to_json() == "0.0205078"
+
+
+def test_table_update_rejects_a_bad_value_before_changing_any_cell():
+    table = Table("t", rows=["r"], columns=["c", "d"])
+    table.update({"r": {"c": 1}})
+    for bad in ({"r": 5}, {"r": "x"}, {"r": {"d": 2, "nope": 3}}, {"x": {"c": 2}}):
+        with pytest.raises((TypeError, KeyError)):
+            table.update(bad)
+    assert table.values == {"r": {"c": 1, "d": ""}}

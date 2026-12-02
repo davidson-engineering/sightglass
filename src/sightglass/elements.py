@@ -392,8 +392,15 @@ class Table(Element):
         if not isinstance(value, Mapping):
             raise TypeError("Table.update expects a mapping of {row: {column: value}}")
         for row, cells in value.items():
-            for column, cell in cells.items():
-                self.update_field(f"{row}.{column}", cell)
+            if not isinstance(cells, Mapping):
+                raise TypeError(
+                    "Table.update expects a mapping of {row: {column: value}}"
+                )
+            for column in cells:
+                if row not in self.values or column not in self.values[row]:
+                    raise self.unknown_field(f"{row}.{column}")
+        for row, cells in value.items():
+            self.values[row].update(cells)
 
     def update_field(self, field: str, value: Any) -> None:
         row, _, column = field.partition(".")
