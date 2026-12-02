@@ -10,6 +10,7 @@ described on the project's GitHub releases page.
 ### Fixed
 
 - An update with an empty id, or an id with an empty part between dots (`""`, `x.`, `.y`, `a..b`), no longer stops a dashboard fed through a pipe, or makes `POST /update` answer 500. The id is rejected and counted, as an id `strict` refuses is, and the rest of the update still applies.
+- A `Coordinate` sent text, such as `pos=1,2` from curl, now rejects it (logged once) instead of showing each character as an axis. Set each axis on its own: `pos.x=1`.
 
 ## [0.6.0] - 2026-11-27
 

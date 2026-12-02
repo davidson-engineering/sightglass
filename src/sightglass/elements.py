@@ -658,7 +658,8 @@ class _Fields(Element):
 
 
 class Coordinate(_Fields):
-    """A multi-axis position, e.g. X/Y/Z. Axes are fields: ``"<id>.x"``."""
+    """A multi-axis position, e.g. X/Y/Z, set by a list or mapping. Axes are
+    fields: ``"<id>.x"``, which is how text (curl, a pipe) sets them."""
 
     def __init__(
         self,
@@ -685,6 +686,14 @@ class Coordinate(_Fields):
     def update(self, value: Any) -> None:
         if isinstance(value, Mapping):
             super().update(value)
+        elif isinstance(value, (str, bytes, bytearray)):
+            # list("1,2") is ["1", ",", "2"]: text would become one axis a
+            # character. Text senders (curl, pipes, serial) set each axis.
+            first = self.axes[0]
+            raise TypeError(
+                f"Coordinate {self.id!r} takes a list or a mapping, not text: "
+                f"send each axis as {self.id}.{first}"
+            )
         else:
             values = list(value)
             if len(values) != len(self.axes):
