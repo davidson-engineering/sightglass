@@ -70,6 +70,33 @@
   const arrived = new Map(); // bound key -> Date.now() when its value last arrived
   let lastData = null;
   let staleAfter = null;
+  // Sparklines: id -> {points, values}. A snapshot sends each one's whole
+  // list; an update only its new points, {text, values, drop}: drop the last
+  // `drop` points, append `values`, keep the last `points`. Bindings and
+  // monitor:update still get the whole list.
+  let sparklines = new Map();
+
+  function keepSparklines(layout, values) {
+    sparklines = new Map();
+    const items = (layout ?? []).flatMap((item) => item.elements ?? [item]);
+    for (const item of items) {
+      if (item.kind === "Sparkline") {
+        sparklines.set(item.id, { points: item.points, values: [...(values[item.id]?.values ?? [])] });
+      }
+    }
+  }
+
+  function wholeSparklines(values) {
+    for (const [id, value] of Object.entries(values)) {
+      const kept = sparklines.get(id);
+      if (!kept || value === null || typeof value !== "object" || !("drop" in value)) continue;
+      kept.values = kept.values
+        .slice(0, Math.max(kept.values.length - value.drop, 0))
+        .concat(value.values)
+        .slice(-kept.points);
+      values[id] = { text: value.text, values: [...kept.values] };
+    }
+  }
 
   function collectBindings() {
     bindings = new Map();
@@ -246,10 +273,13 @@
       const message = JSON.parse(event.data);
       if (message.type === "snapshot") {
         staleAfter = message.staleAfter ?? null;
+        keepSparklines(message.layout, message.values);
         document.dispatchEvent(new CustomEvent("monitor:snapshot", { detail: message }));
         collectBindings();
         startPlots();
         startTrends();
+      } else {
+        wholeSparklines(message.values);
       }
       apply(message.values, message.ages, message.fresh);
       document.dispatchEvent(

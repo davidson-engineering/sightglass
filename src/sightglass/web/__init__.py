@@ -49,6 +49,7 @@ from typing import Any
 from aiohttp import WSCloseCode, WSMsgType, web
 
 from ..decoders import DecodeError, KeyValueDecoder, flatten
+from ..elements import Sparkline
 from ..monitor import THEMES, TITLE, Monitor, WriteError
 from ..signals import RESOLUTION, slot_at
 
@@ -397,7 +398,7 @@ class WebDashboard:
         try:
             snapshot = self._snapshot(monitor)
             await ws.send_json(snapshot)
-            sent = dict(snapshot["values"])  # what this page last received, by id
+            sent = _Sent(monitor, snapshot["values"])
             self._record_sent(id(ws), version)
             while not ws.closed:
                 latest = await monitor.wait_for_change(version)
@@ -405,18 +406,10 @@ class WebDashboard:
                     layout = monitor.layout_version
                     snapshot = self._snapshot(monitor)
                     await ws.send_json(snapshot)
-                    sent = dict(snapshot["values"])
+                    sent = _Sent(monitor, snapshot["values"])
                 else:
                     merged += latest - version - 1
-                    values: dict[str, Any] = {}
-                    fresh: list[str] = []
-                    for key, value in monitor.changes_since(version).items():
-                        # Arrived again unchanged: the page only needs to know
-                        # it arrived (for data-stale-after), not the value.
-                        if key in sent and sent[key] == value:
-                            fresh.append(key)
-                        else:
-                            values[key] = sent[key] = value
+                    values, fresh = sent.since(monitor, version)
                     await ws.send_json(
                         {
                             "type": "update",
@@ -474,6 +467,48 @@ class WebDashboard:
                 await asyncio.sleep(1 / self.fps)
         except ConnectionError:
             pass
+
+
+class _Sent:
+    """What one page was last sent, so each update carries only what changed:
+    a value that arrived again unchanged is listed in ``fresh`` (the page
+    only needs to know it arrived, for data-stale-after), and a Sparkline
+    sends its new points (:meth:`Sparkline.delta`), which the page adds to
+    the list it has."""
+
+    def __init__(self, monitor: Monitor, snapshot: dict[str, Any]) -> None:
+        self.values = dict(snapshot)  # by id: to_json(), or a Sparkline's text
+        self.marks: dict[str, tuple[int, int]] = {}  # by Sparkline id
+        for element in monitor:
+            if isinstance(element, Sparkline) and element.id in self.values:
+                self.marks[element.id] = element.mark()
+                self.values[element.id] = self.values[element.id]["text"]
+
+    def since(self, monitor: Monitor, version: int) -> tuple[dict[str, Any], list[str]]:
+        """The ``values`` and ``fresh`` of an update for what changed after
+        ``version``."""
+        values: dict[str, Any] = {}
+        fresh: list[str] = []
+        for key in monitor.updated_since(version):
+            element = monitor[key]
+            if isinstance(element, Sparkline) and key in self.marks:
+                value, self.marks[key] = element.delta(self.marks[key])
+                if (
+                    value["values"]
+                    or value["drop"]
+                    or self.values[key] != value["text"]
+                ):
+                    values[key] = value
+                    self.values[key] = value["text"]
+                else:
+                    fresh.append(key)
+                continue
+            value = element.to_json()
+            if key in self.values and self.values[key] == value:
+                fresh.append(key)
+            else:
+                values[key] = self.values[key] = value
+        return values, fresh
 
 
 def _has_display() -> bool:

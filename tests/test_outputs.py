@@ -417,6 +417,18 @@ async def test_values_put_units_in_the_text_of_every_element(client):
     assert values["done"]["text"].endswith("%")
 
 
+async def test_a_new_sparkline_point_reaches_pages_alone(client):
+    client.monitor.add(Sparkline("rate", points=300))
+    client.monitor.update(*({"rate": v} for v in range(300)))
+    ws = await client.ws_connect("/ws")
+    snapshot = await ws.receive_json(timeout=1)
+    assert snapshot["values"]["rate"]["values"] == list(range(300))  # whole
+    client.monitor.set("rate", 7)
+    update = await ws.receive_json(timeout=1)
+    assert update["values"]["rate"] == {"text": "7", "values": [7], "drop": 0}
+    await ws.close()
+
+
 def test_open_browser_opens_the_dashboard_once_it_is_up(monkeypatch):
     opened = []
     monkeypatch.setattr("webbrowser.open", opened.append)
