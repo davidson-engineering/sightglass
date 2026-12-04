@@ -108,6 +108,30 @@ def test_client_needs_no_optional_dependencies():
     subprocess.run([sys.executable, "-c", script], check=True, timeout=20)
 
 
+@pytest.mark.parametrize("url", ["localhost:8080", "ftp://x", "http://", "htp://host"])
+def test_a_url_that_cant_work_is_refused_at_once(url):
+    with pytest.raises(ValueError, match=f"not '{url}'"):
+        Client(url)
+    with pytest.raises(ValueError, match=f"not '{url}'"):
+        send({}, url)
+
+
+@pytest.mark.parametrize(
+    ("url", "update"),
+    [
+        ("http://127.0.0.1:8080", "http://127.0.0.1:8080/update"),
+        ("https://host/", "https://host/update"),
+        ("HTTPS://host/update", "HTTPS://host/update"),
+    ],
+)
+def test_http_and_https_urls_are_taken(url, update):
+    client = Client(url)
+    try:
+        assert client.url == update
+    finally:
+        client.close()
+
+
 def test_client_warns_in_each_outage_and_counts_what_it_dropped(caplog):
     port = free_port()
     url = f"http://127.0.0.1:{port}"
