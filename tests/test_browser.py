@@ -120,6 +120,64 @@ async def test_sparkline_binding_draws_the_history(page, serve):
     )
 
 
+SPARKLINE_EVENTS = """<script>
+  window.seen = {};
+  document.addEventListener("monitor:update", (event) => {
+    for (const id of ["fast", "slow"]) {
+      const values = event.detail[`${id}.values`];
+      if (values !== undefined) window.seen[id] = values;
+    }
+  });
+</script>"""
+
+
+async def test_sparklines_on_the_page_follow_their_new_points(page, serve, tmp_path):
+    """Pages are sent each sparkline's new points; they keep the whole list,
+    for bindings and monitor:update, through intervals and a reconnect."""
+    monitor = Monitor()
+    monitor.add(Sparkline("fast", points=10), Sparkline("slow", points=4, interval=0.1))
+    body = "".join(
+        f'<div id="{id}" data-bind="{id}.values" data-mode="sparkline"></div>'
+        for id in ("fast", "slow")
+    )
+    url = serve(body, monitor, head=SPARKLINE_EVENTS)
+
+    async def matches():
+        for id in ("fast", "slow"):
+            values = monitor[id].to_json()["values"]
+            for _ in range(300):
+                if await page.evaluate(f"window.seen.{id}") == values:
+                    break
+                await asyncio.sleep(0.01)
+            assert await page.evaluate(f"window.seen.{id}") == values
+            points = await page.locator(f"#{id} polyline").get_attribute("points")
+            assert len(points.split()) == len(values)
+
+    async def send(count):
+        for i in range(count):
+            monitor.update({"fast": i % 7, "slow": i % 5})
+            await asyncio.sleep(0.03)  # some frames get one value, some several
+
+    await page.goto(url)
+    await expect(page.locator("html")).to_have_attribute("data-connection", "open")
+    await send(40)
+    await matches()
+
+    port = int(url.rsplit(":", 1)[1].strip("/"))
+    monitor.stop()
+    await expect(page.locator("html")).to_have_attribute("data-connection", "closed")
+    monitor.update({"fast": 100})  # missed while the page was away
+    monitor.start(
+        outputs=[WebDashboard(tmp_path / "page.html", port=port, announce=False)]
+    )
+    try:
+        await expect(page.locator("html")).to_have_attribute("data-connection", "open")
+        await send(25)
+        await matches()
+    finally:
+        monitor.stop()
+
+
 async def test_var_binding_hands_numbers_to_css(page, serve):
     monitor = Monitor()
     monitor.add(RangeBar("q", max=40), TextElement("pitch"), IndicatorLamp("lit"))
@@ -328,6 +386,18 @@ async def test_page_marks_quiet_sources_and_a_lost_connection(page, serve):
     await expect(html).not_to_have_attribute("data-stale", "true")
     monitor.stop()
     await expect(html).to_have_attribute("data-connection", "closed")
+
+
+async def test_a_page_opened_after_a_nan_still_shows_every_element(page, serve):
+    monitor = Monitor()
+    monitor.add(Sparkline("rate", label="Rate"))
+    url = serve(None, monitor)
+    monitor.update({"rate": 1, "status": "ok"})
+    monitor.update({"rate": float("nan")})  # a device's "no reading"
+    await page.goto(url)
+    await expect(page.locator(".row", has_text="status")).to_contain_text("ok")
+    await expect(page.locator(".row", has_text="Rate")).to_contain_text("-")
+    await expect(page.locator("#connection")).to_have_text("Live")
 
 
 async def test_generic_page_draws_declared_and_new_elements(page, serve):

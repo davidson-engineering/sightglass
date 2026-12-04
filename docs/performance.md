@@ -57,6 +57,23 @@ For the generic page, a few hundred ids polled every second or two is
 comfortable; at 900 ids polled five times a second expect about 150 KB/s to
 each page.
 
+### Sparklines
+
+A `Sparkline` keeps its last `points` values. A page is sent that whole list
+when it connects, and after that only the points added since, which it adds
+to the list it has. Bindings and `monitor:update` still get the whole list.
+
+Measured with 1000 `Sparkline(points=300)`, each given one new value per
+frame, one page, on Linux (Python 3.15):
+
+| Each frame, each page | Whole list | New points only |
+| --- | --- | --- |
+| WebSocket text | 1.91 MB | 56 KB |
+| Building and encoding it | 56 ms | 6.4 ms |
+
+The page's first message still holds every list: about 2 MB for these 1000
+sparklines.
+
 
 ## Trends on the generic page
 
