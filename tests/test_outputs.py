@@ -1,5 +1,6 @@
 import asyncio
 import io
+import json
 import os
 import re
 
@@ -472,6 +473,26 @@ async def test_values_put_units_in_the_text_of_every_element(client):
     assert values["cpu"]["text"] == "8.8 %"
     assert values["temp"]["text"] == "50.00 C"
     assert values["done"]["text"].endswith("%")
+
+
+async def test_values_are_strict_json_after_a_number_that_is_not_finite(client):
+    client.monitor.add(Sparkline("rate"))
+    response = await client.post(
+        "/update", data='{"rate": NaN, "job": Infinity, "X.velocity": -Infinity}'
+    )
+    assert response.status == 204
+
+    def refuse(constant):
+        raise AssertionError(f"{constant} is not JSON")
+
+    values = json.loads(
+        await (await client.get("/values")).text(), parse_constant=refuse
+    )
+    assert values["rate"]["text"] == values["job"]["text"] == "-"
+    ws = await client.ws_connect("/ws")
+    snapshot = json.loads((await ws.receive(timeout=1)).data, parse_constant=refuse)
+    assert snapshot["values"]["X.velocity"] == {"text": "- mm/s", "ratio": None}
+    await ws.close()
 
 
 def test_open_browser_opens_the_dashboard_once_it_is_up(monkeypatch):
