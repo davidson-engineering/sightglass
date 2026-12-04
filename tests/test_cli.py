@@ -1,6 +1,7 @@
 """The sightglass command, run the way a user would."""
 
 import asyncio
+import contextlib
 import io
 import json
 import re
@@ -117,6 +118,12 @@ def test_build_reads_piped_stdin(monkeypatch):
         (["--demo", "plot", "--serial", "auto"], "drop --serial"),
         (["--demo", "load", "--terminal"], "--demo load has its own page and data"),
         (["--history", "0"], "seconds must be a positive number"),
+        (["--serial", "auto", "--binary", "300=X"], "--binary 300=X: byte 300"),
+        (["--serial", "auto", "--binary", "1="], "--binary 1=: byte 1 has no name"),
+        (["--serial", "auto", "--csv", "a,,b"], "--csv a,,b: field 2 has no name"),
+        (["--serial", "auto", "--csv", ","], "--csv ,: field 1 has no name"),
+        (["--stale-after", "-1"], "--stale-after must be a positive number"),
+        (["--stale-after", "0"], "--stale-after must be a positive number"),
         (["--max-elements", "0"], "--max-elements must be at least 1"),
         (["--vars", "MAIN.*"], "--vars and --allow-writes go with --ads"),
         (["--ads", "5.1.2.3.1.1"], "--ads needs --vars naming what to show"),
@@ -424,3 +431,38 @@ def test_pipe_survives_an_empty_id():
         assert values == {"a": "1", "b": "2"}
     finally:
         stop(process)
+
+
+@pytest.mark.parametrize(
+    ("path", "reason"),
+    [("nope.toml", "No such file or directory"), (".", "Is a directory")],
+)
+def test_a_config_file_that_cant_be_read_is_named(tmp_path, path, reason, capsys):
+    from sightglass.cli import main
+
+    with contextlib.chdir(tmp_path):
+        assert main(["--config", path, "--port", "0"]) == 1
+    error = capsys.readouterr().err
+    assert error == f"sightglass: error: can't read {path}: {reason}\n"
+
+
+@pytest.mark.parametrize("port", ["70000", "-1"])
+@pytest.mark.parametrize("mode", [[], ["--config", "CONFIG"], ["--demo", "launch"]])
+def test_a_port_out_of_range_is_one_line(tmp_path, port, mode):
+    config = tmp_path / "dashboard.toml"
+    config.write_text('[[panel]]\ntype = "value"\nid = "x"\n')
+    argv = [str(config) if arg == "CONFIG" else arg for arg in mode]
+    done = subprocess.run(
+        [sys.executable, "-m", "sightglass", *argv, f"--port={port}"],
+        capture_output=True, text=True, timeout=30, cwd=tmp_path,
+    )  # fmt: skip
+    assert done.returncode == 1
+    assert done.stderr == "sightglass: error: --port must be from 0 to 65535\n"
+
+
+@pytest.mark.parametrize("port", [70000, -1])
+def test_a_dashboard_refuses_a_port_out_of_range(port):
+    from sightglass import WebDashboard
+
+    with pytest.raises(ValueError, match=f"port must be from 0 to 65535, not {port}"):
+        WebDashboard(port=port)

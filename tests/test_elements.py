@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from sightglass import (
@@ -85,6 +87,38 @@ def test_table_cells_are_fields():
         table.update_field("c.x", 1)
 
 
+@pytest.mark.parametrize("width", [20, 40, 80])
+@pytest.mark.parametrize("columns", [2, 6])
+def test_table_fits_its_width(width, columns):
+    table = Table(
+        "t", rows=["first", "second"], columns=[f"c{i}" for i in range(columns)]
+    )
+    table.update_field("first.c0", "a value longer than any cell")
+    lines = table.render(width).split("\n")
+    assert max(visible_len(line) for line in lines) <= width
+
+
+def test_table_shrinks_its_cells_before_leaving_out_columns():
+    table = Table("t", rows=["a"], columns=["b", "c"], cell_width=12)
+    assert table.render(80).split("\n")[0] == "┌───┬──────────────┬──────────────┐"
+    assert table.render(25).split("\n")[0] == "┌───┬─────────┬─────────┐"
+
+
+def test_table_says_how_many_columns_it_left_out():
+    table = Table("t", rows=["row"], columns=[f"c{i}" for i in range(6)])
+    lines = table.render(40).split("\n")
+    assert lines[1].split("│")[1:-1] == [
+        "     ", "   c0  ", "   c1  ", "   c2  ", "   c3  ",
+    ]  # fmt: skip
+    assert lines[-1] == "+ 2 more columns"
+    assert lines[-2].startswith("└")
+    assert (
+        Table("t", rows=["r"], columns=["a", "b"])
+        .render(16)
+        .endswith("+ 1 more column")
+    )
+
+
 def test_log_monitor_keeps_latest_lines():
     log = LogMonitor("log", lines=3)
     for message in ["one", "two", "three", "four"]:
@@ -161,6 +195,26 @@ def test_coordinate():
     assert pos.render(80) == "Position X: +0.2500 mm Y: -2.0000 mm Z: +3.5000 mm"
     with pytest.raises(ValueError):
         pos.update([1, 2])
+
+
+@pytest.mark.parametrize("text", ["1,2", "abc", b"1,2"])
+def test_coordinate_refuses_text_rather_than_split_it(text):
+    pos = Coordinate("pos")
+    pos.update([1, 2, 3])
+    with pytest.raises(TypeError, match=r"pos\.x"):
+        pos.update(text)
+    assert pos.values == {"x": 1, "y": 2, "z": 3}  # no axis changed
+
+
+def test_coordinate_takes_text_one_axis_at_a_time():
+    monitor = Monitor()
+    monitor.add(Coordinate("pos"))
+    monitor.update({"pos": "1,2"})  # as curl -d 'pos=1,2' sends it
+    assert monitor.rejected == 1
+    assert monitor["pos"].to_json() == {"x": "-", "y": "-", "z": "-"}
+    monitor.set("pos.x", "1.5")
+    monitor.update({"pos": {"y": 2}})
+    assert monitor["pos"].to_json() == {"x": "+1.5000", "y": "+2.0000", "z": "-"}
 
 
 def test_counters():
@@ -287,3 +341,159 @@ def test_sparkline_keeps_whole_numbers_whole():
     text = TextElement("load")
     text.update(0.0205078)
     assert text.to_json() == "0.0205078"
+
+
+def test_log_monitor_needs_a_line_to_show():
+    with pytest.raises(ValueError, match="lines must be at least 1, not 0"):
+        LogMonitor("g", lines=0)
+    log = LogMonitor("g", lines=1)
+    log.update("first")
+    log.update("second")
+    assert log.to_json() == "second"
+
+
+# A page's live connection gets a Sparkline's new points, not its whole
+# history: Sparkline.delta(mark) against what that page last had.
+
+
+def apply_delta(page: list, delta: dict, points: int) -> list:
+    """What sightglass.js does with a delta."""
+    kept = page[: len(page) - delta["drop"]]
+    return (kept + delta["values"])[-points:]
+
+
+def test_sparkline_delta_carries_only_the_new_points():
+    spark = Sparkline("s", points=300)
+    for v in range(300):
+        spark.update(v)
+    mark = spark.mark()
+    spark.update(1000)
+    delta, mark = spark.delta(mark)
+    assert delta == {"text": "1000", "values": [1000], "drop": 0}
+    assert spark.delta(mark)[0] == {"text": "1000", "values": [], "drop": 0}
+
+
+def test_sparkline_delta_replaces_the_last_point_of_an_interval(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr("sightglass.elements.monotonic", lambda: now[0])
+    spark = Sparkline("s", points=5, interval=1)
+    spark.update(1)
+    mark = spark.mark()
+    spark.update(2)  # the same interval: replaces 1
+    delta, mark = spark.delta(mark)
+    assert delta == {"text": "2", "values": [2], "drop": 1}
+    now[0] = 1.5
+    spark.update(3)
+    assert apply_delta([2], spark.delta(mark)[0], 5) == [2, 3]
+
+
+def test_sparkline_delta_sends_everything_to_a_page_far_behind():
+    spark = Sparkline("s", points=3)
+    spark.update(1)
+    mark = spark.mark()
+    for v in range(2, 10):
+        spark.update(v)
+    delta, _ = spark.delta(mark)
+    assert delta == {"text": "9", "values": [7, 8, 9], "drop": 1}
+
+
+@pytest.mark.parametrize("interval", [None, 1])
+def test_a_page_following_deltas_has_the_whole_history(monkeypatch, interval):
+    import random
+
+    clock = [0.0]
+    monkeypatch.setattr("sightglass.elements.monotonic", lambda: clock[0])
+    rng = random.Random(4)
+    spark = Sparkline("s", points=7, interval=interval)
+    page = list(spark.to_json()["values"])
+    mark = spark.mark()
+    for _ in range(500):
+        for _ in range(rng.choice([0, 1, 1, 2, 5, 12])):  # merged frames too
+            clock[0] += rng.choice([0.1, 0.4, 1.2])
+            spark.update(rng.choice([rng.randint(0, 9), float("nan")]))
+        delta, mark = spark.delta(mark)
+        page = apply_delta(page, delta, 7)
+        assert page == spark.to_json()["values"]
+        assert delta["text"] == spark.text
+
+
+# A non-finite number is "no value": devices send NaN for "no reading". It
+# must never reach the page as a bare NaN (not JSON) or the terminal as a
+# number it can't draw.
+NOT_FINITE = [float("nan"), float("inf"), float("-inf"), "nan", " -inf "]
+
+
+def strict_json(value):
+    return json.dumps(value, allow_nan=False)
+
+
+@pytest.mark.parametrize("value", NOT_FINITE)
+@pytest.mark.parametrize("bar", [ProgressBar, RangeBar])
+def test_a_bar_shows_no_value_for_a_number_that_is_not_finite(bar, value):
+    monitor = Monitor()
+    monitor.add(bar("b", label="Bar"))
+    monitor.update({"b": 40})
+    monitor.update({"b": value})
+    element = monitor["b"]
+    assert monitor.rejected == 0
+    assert element.to_json()["ratio"] is None
+    assert element.to_json()["text"] == "-"
+    strict_json(monitor.snapshot())
+    line = element.render(60)
+    assert len(line) == 60 and line.rstrip().endswith("-")
+    assert "█" not in line and "|" not in line  # an empty bar, no marker
+    monitor.update({"b": 50})  # a reading again
+    assert element.to_json()["ratio"] == 0.5
+
+
+def test_a_bar_scaled_past_a_float_shows_no_value():
+    bar = RangeBar("r", scale=1e300)
+    bar.update(1e300)
+    assert bar.to_json() == {"text": "-", "ratio": None}
+
+
+@pytest.mark.parametrize("value", NOT_FINITE)
+def test_a_sparkline_leaves_a_number_that_is_not_finite_out_of_its_chart(value):
+    monitor = Monitor()
+    monitor.add(Sparkline("s", label="Rate", points=5))
+    monitor.update({"s": 1}, {"s": 3})
+    monitor.update({"s": value})
+    spark = monitor["s"]
+    assert monitor.rejected == 0
+    assert spark.to_json() == {"text": "-", "values": [1, 3]}
+    strict_json(monitor.snapshot())
+    assert spark.render(60).rstrip().endswith(" -")
+    monitor.update({"s": 2})
+    assert spark.to_json() == {"text": "2", "values": [1, 3, 2]}
+
+
+def test_a_new_sparkline_given_only_nan_draws_nothing():
+    spark = Sparkline("s")
+    spark.update(float("nan"))
+    assert spark.to_json() == {"text": "-", "values": []}
+    spark.render(60)
+
+
+@pytest.mark.parametrize("value", NOT_FINITE)
+def test_multi_part_elements_show_a_number_that_is_not_finite_as_text(value):
+    monitor = Monitor()
+    monitor.add(
+        Coordinate("pos"),
+        Counters("jobs", fields=["done"]),
+        Table("t", rows=["a"], columns=["b"], format=TextFormat(precision=1)),
+        TextElement("speed", scale=2),
+    )
+    monitor.update({"pos.x": value, "jobs.done": value, "t.a.b": value, "speed": value})
+    assert monitor.rejected == 0
+    strict_json(monitor.snapshot())
+    for element in monitor:
+        element.render(60)
+
+
+def test_table_update_rejects_a_bad_value_before_changing_any_cell():
+    table = Table("t", rows=["r"], columns=["c", "d"])
+    table.update({"r": {"c": 1}})
+    for bad in ({"r": 5}, {"r": "x"}, {"r": {"d": 2, "nope": 3}}, {"x": {"c": 2}}):
+        with pytest.raises((TypeError, KeyError)):
+            table.update(bad)
+    assert table.values == {"r": {"c": 1, "d": ""}}

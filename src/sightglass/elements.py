@@ -12,6 +12,7 @@ To add a new kind of element, subclass :class:`Element` and implement
 from __future__ import annotations
 
 import copy
+import math
 import re
 from collections import deque
 from collections.abc import Mapping, Sequence
@@ -32,6 +33,12 @@ from .formatting import (
 JSON = Any
 
 NO_VALUE = "-"
+
+
+def finite(number: float) -> float | None:
+    """``number``, or None for NaN and infinities: what devices send for "no
+    reading", shown as no value (and never sent to a page, as it isn't JSON)."""
+    return number if math.isfinite(number) else None
 
 
 class Element:
@@ -134,7 +141,8 @@ class TextElement(Element):
 
 
 class ProgressBar(Element):
-    """Progress from 0 to ``total``, drawn as a filling bar."""
+    """Progress from 0 to ``total``, drawn as a filling bar. NaN or an
+    infinity shows no value."""
 
     def __init__(
         self,
@@ -154,18 +162,19 @@ class ProgressBar(Element):
         self.label_width = label_width
         self.bar_style = bar_style
         self.style = style
-        self.value = 0.0
+        self.value: float | None = 0.0
 
     def update(self, value: Any) -> None:
-        self.value = min(max(float(value), 0.0), self.total)
+        number = finite(float(value))
+        self.value = None if number is None else min(max(number, 0.0), self.total)
 
     @property
-    def ratio(self) -> float:
-        return self.value / self.total
+    def ratio(self) -> float | None:
+        return None if self.value is None else self.value / self.total
 
     @property
     def text(self) -> str:
-        return f"{self.ratio * 100:.1f}%"
+        return NO_VALUE if self.ratio is None else f"{self.ratio * 100:.1f}%"
 
     def to_json(self) -> JSON:
         return {"text": self.text, "ratio": self.ratio}
@@ -173,7 +182,7 @@ class ProgressBar(Element):
     def render(self, width: int) -> str:
         text = self.text.rjust(6)
         bar_width = max(width - self.label_width - len(text) - 4, 1)
-        filled = int(bar_width * self.ratio)
+        filled = int(bar_width * (self.ratio or 0))
         bar = "█" * filled + "░" * (bar_width - filled)
         label = fit(self.label, self.label_width)
         return f"{label} [{styled(bar, self.bar_style)}] {styled(text, self.style)}"
@@ -183,7 +192,8 @@ class RangeBar(Element):
     """A value within ``[min, max]``, drawn as a marker on a track.
 
     The marker is clamped to the track, but the text always shows the actual
-    (scaled) value so out-of-range readings are never hidden. Units get a
+    (scaled) value so out-of-range readings are never hidden; NaN or an
+    infinity shows no value. Units get a
     column of at least ``units_width`` characters, so bars with different units
     (``"mm/s"``, ``"Nm"``) line up.
     """
@@ -225,7 +235,7 @@ class RangeBar(Element):
         self.value: float | None = None
 
     def update(self, value: Any) -> None:
-        self.value = float(value) * self.scale
+        self.value = finite(float(value) * self.scale)
 
     @property
     def ratio(self) -> float | None:
@@ -283,7 +293,11 @@ class Sparkline(Element):
     With ``interval``, the chart keeps one point per ``interval`` seconds:
     updates within an interval replace its point, so a value sent many times a
     second can chart a longer period (``points * interval`` seconds). The
-    number shown is always the latest value.
+    number shown is always the latest value. NaN or an infinity shows no
+    value and is left out of the chart.
+
+    Pages are sent the whole list once, then only the points added since
+    (:meth:`delta`).
     """
 
     def __init__(
@@ -313,25 +327,34 @@ class Sparkline(Element):
         self.style = style
         self.history: deque[int | float] = deque(maxlen=points)
         self._point_started = 0.0
+        self._added = 0  # points ever appended
+        self._changes = 0  # points ever appended or replaced
+        self._no_value = False  # the latest value was NaN or an infinity
 
     def update(self, value: Any) -> None:
         number = as_number(value)
         if number is None:
             raise ValueError("not a number")
         point = number * self.scale
+        self._no_value = isinstance(point, float) and finite(point) is None
+        if self._no_value:
+            return
         if isinstance(number, int) and isinstance(point, float) and point.is_integer():
             point = int(point)  # a whole value stays whole: 36, not 36.0
         if self.interval is not None:
             now = monotonic()
             if self.history and now - self._point_started < self.interval:
                 self.history[-1] = point
+                self._changes += 1
                 return
             self._point_started = now
         self.history.append(point)
+        self._added += 1
+        self._changes += 1
 
     @property
     def text(self) -> str:
-        if not self.history:
+        if self._no_value or not self.history:
             return NO_VALUE
         latest = self.history[-1]
         text = self.format.format(latest) if self.format else default_text(latest)
@@ -339,6 +362,35 @@ class Sparkline(Element):
 
     def to_json(self) -> JSON:
         return {"text": self.text, "values": list(self.history)}
+
+    def mark(self) -> tuple[int, int]:
+        """Where the points are now, for a later :meth:`delta`."""
+        return self._added, self._changes
+
+    def delta(self, mark: tuple[int, int]) -> tuple[JSON, tuple[int, int]]:
+        """What changed since ``mark``, and the new mark.
+
+        A page holding ``to_json()["values"]`` as of ``mark`` drops its last
+        ``drop`` points, appends ``values`` and keeps the last ``points``:
+        then it holds ``to_json()["values"]`` as of now. One new point costs
+        one number, not the whole list.
+        """
+        added, changes = mark
+        new = self._added - added
+        if changes == self._changes:
+            values: list[int | float] = []
+            drop = 0
+        else:
+            # With an interval the page's last point may have been replaced
+            # since (only the last point ever is), so it is sent again.
+            drop = 1 if self.interval is not None and added else 0
+            if new + drop > len(self.history):  # far behind: everything
+                drop = min(added, self.points)
+                new = len(self.history)
+            else:
+                new += drop
+            values = list(self.history)[len(self.history) - new :]
+        return {"text": self.text, "values": values, "drop": drop}, self.mark()
 
     def render(self, width: int) -> str:
         chart_width = max(width - self.label_width - 2 - len(self.text), 1)
@@ -358,11 +410,24 @@ class Sparkline(Element):
         return f"{label} {chart.ljust(chart_width)} {styled(self.text, self.style)}"
 
     def describe(self) -> dict[str, JSON]:
-        return {**super().describe(), "units": self.units}
+        return {**super().describe(), "units": self.units, "points": self.points}
+
+    @property
+    def points(self) -> int:
+        """How many values the chart keeps."""
+        return self.history.maxlen or 0
+
+
+MIN_CELL_WIDTH = 4  # a table's cells shrink to this in a narrow terminal
 
 
 class Table(Element):
-    """A grid of values. Cells are addressed as ``"<id>.<row>.<column>"``."""
+    """A grid of values. Cells are addressed as ``"<id>.<row>.<column>"``.
+
+    In a terminal narrower than the table, cells shrink to
+    :data:`MIN_CELL_WIDTH`, then the columns that still don't fit are left
+    out, with a line under the table saying how many.
+    """
 
     block = True
 
@@ -392,8 +457,15 @@ class Table(Element):
         if not isinstance(value, Mapping):
             raise TypeError("Table.update expects a mapping of {row: {column: value}}")
         for row, cells in value.items():
-            for column, cell in cells.items():
-                self.update_field(f"{row}.{column}", cell)
+            if not isinstance(cells, Mapping):
+                raise TypeError(
+                    "Table.update expects a mapping of {row: {column: value}}"
+                )
+            for column in cells:
+                if row not in self.values or column not in self.values[row]:
+                    raise self.unknown_field(f"{row}.{column}")
+        for row, cells in value.items():
+            self.values[row].update(cells)
 
     def update_field(self, field: str, value: Any) -> None:
         row, _, column = field.partition(".")
@@ -410,26 +482,35 @@ class Table(Element):
             for row, cells in self.values.items()
         }
 
+    def _fit(self, width: int) -> tuple[int, int]:
+        """How many columns fit in ``width``, and how wide their cells are."""
+        room = width - self.row_label_width - 4  # the label column, two borders
+        # Each column takes its cell, a space either side and a border.
+        smallest = min(self.cell_width, MIN_CELL_WIDTH)
+        shown = min(max(room // (smallest + 3), 0), len(self.columns))
+        if not shown:
+            return 0, self.cell_width
+        return shown, min(self.cell_width, room // shown - 3)
+
     def render(self, width: int) -> str:
-        widths = [self.row_label_width + 2] + [self.cell_width + 2] * len(self.columns)
+        shown, cell_width = self._fit(width)
+        columns = self.columns[:shown]
+        widths = [self.row_label_width + 2] + [cell_width + 2] * shown
 
         def rule(left: str, middle: str, right: str) -> str:
             return left + middle.join("─" * w for w in widths) + right
 
         def line(first: str, cells: list[str]) -> str:
             first = " " + fit(first, self.row_label_width) + " "
-            rest = [
-                " " + fit(c.center(self.cell_width), self.cell_width) + " "
-                for c in cells
-            ]
+            rest = [" " + fit(c.center(cell_width), cell_width) + " " for c in cells]
             return "│" + "│".join([first, *rest]) + "│"
 
-        lines = [rule("┌", "┬", "┐"), line("", self.columns), rule("├", "┼", "┤")]
+        lines = [rule("┌", "┬", "┐"), line("", columns), rule("├", "┼", "┤")]
         for row in self.rows:
-            lines.append(
-                line(row, [self._cell(self.values[row][c]) for c in self.columns])
-            )
+            lines.append(line(row, [self._cell(self.values[row][c]) for c in columns]))
         lines.append(rule("└", "┴", "┘"))
+        if left := len(self.columns) - shown:
+            lines.append(f"+ {left} more column{'s' if left != 1 else ''}")
         return "\n".join(lines)
 
     def describe(self) -> dict[str, JSON]:
@@ -484,6 +565,8 @@ class LogMonitor(Element):
         border: bool = False,
     ):
         super().__init__(id, label=label, border=border)
+        if lines < 1:
+            raise ValueError(f"lines must be at least 1, not {lines}")
         self.lines = lines
         self.timestamp = timestamp
         self.timestamp_format = timestamp_format
@@ -658,7 +741,8 @@ class _Fields(Element):
 
 
 class Coordinate(_Fields):
-    """A multi-axis position, e.g. X/Y/Z. Axes are fields: ``"<id>.x"``."""
+    """A multi-axis position, e.g. X/Y/Z, set by a list or mapping. Axes are
+    fields: ``"<id>.x"``, which is how text (curl, a pipe) sets them."""
 
     def __init__(
         self,
@@ -685,6 +769,14 @@ class Coordinate(_Fields):
     def update(self, value: Any) -> None:
         if isinstance(value, Mapping):
             super().update(value)
+        elif isinstance(value, (str, bytes, bytearray)):
+            # list("1,2") is ["1", ",", "2"]: text would become one axis a
+            # character. Text senders (curl, pipes, serial) set each axis.
+            first = self.axes[0]
+            raise TypeError(
+                f"Coordinate {self.id!r} takes a list or a mapping, not text: "
+                f"send each axis as {self.id}.{first}"
+            )
         else:
             values = list(value)
             if len(values) != len(self.axes):

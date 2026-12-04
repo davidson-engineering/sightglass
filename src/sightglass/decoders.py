@@ -143,6 +143,9 @@ class CsvDecoder(LineDecoder):
     ) -> None:
         super().__init__(encoding)
         self.fields = list(fields)
+        for number, field in enumerate(self.fields, 1):
+            if not field.strip():  # its values would go to the id ""
+                raise ValueError(f"field {number} has no name")
         self.separator = separator
 
     def decode_line(self, line: str) -> dict[str, Any]:
@@ -246,6 +249,11 @@ class BinaryFrameDecoder(Decoder):
     ) -> None:
         super().__init__()
         self.names = dict(names or {})
+        for byte, name in self.names.items():
+            if not 0 <= byte <= 255:  # a frame's id is one byte: never matched
+                raise ValueError(f"byte {byte} is not from 0 to 255")
+            if not name.strip():
+                raise ValueError(f"byte {byte} has no name")
         self.scale = scale
         self._buffer = bytearray()
 

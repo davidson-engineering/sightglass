@@ -93,6 +93,12 @@ class TextFormat:
     def __post_init__(self) -> None:
         if len(self.padding) != 1:
             raise ValueError(f"padding must be one character, got {self.padding!r}")
+        # Checked here, not on the first value: a format that can't work
+        # would otherwise turn every value into a rejected one.
+        for name in ("width", "precision"):
+            setting = getattr(self, name)
+            if setting is not None and setting < 0:
+                raise ValueError(f"{name} must be 0 or more, not {setting}")
 
     def format(self, value: Any) -> str:
         number = as_number(value)

@@ -115,12 +115,14 @@ def test_an_ads_source_can_use_an_interface_file_beside_the_config(tmp_path):
         ),
         ('type = "ads"\nurl = "http://x"', "unknown 'url'"),
         ('type = "rest"\norg = "o"', "unknown 'org'"),
+        ('type = "rest"\nurl = "http://x/y"\ninterval = 0', "interval .* above 0"),
     ],
 )
 def test_a_bad_source_says_what_is_wrong_in_one_line(tmp_path, source, message):
     with pytest.raises(ValueError, match=message) as error:
         sources(tmp_path, source)
     assert "\n" not in str(error.value)
+    assert str(error.value).count("[[source]] 1") <= 1  # named once, if at all
 
 
 def test_zmq_and_serial_sources_take_a_decoder(tmp_path):

@@ -146,3 +146,18 @@ def test_misconfigured_decoder_still_warns_after_reset(caplog):
         decoder.feed(b"1,2\n1,2\n")
     assert decoder.rejected == 1
     assert "expected 3 fields, got 2" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("make", "message"),
+    [
+        (lambda: CsvDecoder(["a", "", "b"]), "field 2 has no name"),
+        (lambda: CsvDecoder([" "]), "field 1 has no name"),
+        (lambda: BinaryFrameDecoder({300: "X"}), "byte 300 is not from 0 to 255"),
+        (lambda: BinaryFrameDecoder({-1: "X"}), "byte -1 is not from 0 to 255"),
+        (lambda: BinaryFrameDecoder({1: ""}), "byte 1 has no name"),
+    ],
+)
+def test_decoders_refuse_names_that_could_never_match(make, message):
+    with pytest.raises(ValueError, match=message):
+        make()
