@@ -7,10 +7,18 @@ described on the project's GitHub releases page.
 
 ## [Unreleased]
 
+### Changed
+
+- Pages are sent a `Sparkline`'s new points, not its whole list, each time it changes: for 1000 sparklines of 300 points, 56 KB a frame instead of 1.91 MB. Bindings and `monitor:update` still get the whole list, so pages need no change.
+
 ### Fixed
 
 - An update with an empty id, or an id with an empty part between dots (`""`, `x.`, `.y`, `a..b`), no longer stops a dashboard fed through a pipe, or makes `POST /update` answer 500. The id is rejected and counted, as an id `strict` refuses is, and the rest of the update still applies.
 - A `Client` whose dashboard comes back after an outage now delivers its backlog, in requests of up to 512 KiB, oldest first. Before, a backlog over 1 MiB was refused as too large and dropped whole, while `flush()` reported success. A dashboard that refuses a request as too large gets it in smaller parts; only a single update too large on its own is dropped, and logged.
+- A `Coordinate` sent text, such as `pos=1,2` from curl, now rejects it (logged once) instead of showing each character as an axis. Set each axis on its own: `pos.x=1`.
+- `Client(url)` and `send(updates, url)` raise `ValueError` at once for a URL without `http://` or `https://` and a host, such as `localhost:8080`. Before, `Client` retried it for as long as the program ran, and `send` reported it as a connection problem.
+- NaN or an infinity sent to a `ProgressBar`, `RangeBar` or `Sparkline` now shows as no value (`-`), as devices mean it, and a `Sparkline` leaves it out of its chart. Before, it left every page opened afterwards blank while it said "Live", made `GET /values` answer invalid JSON, and stopped a terminal display.
+- The terminal display never draws a line wider than its width, so a long value or a wide table no longer wraps and pushes the rest of the screen down. A `Table` too wide for the terminal shrinks its cells, then leaves out the columns that still don't fit and says how many.
 
 ## [0.6.0] - 2026-11-27
 

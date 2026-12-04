@@ -490,11 +490,11 @@ class Monitor:
 
     def changes_since(self, version: int) -> dict[str, JSON]:
         """``to_json()`` of every element updated after ``version``."""
-        return {
-            id: self._elements[id].to_json()
-            for id, changed in self._versions.items()
-            if changed > version
-        }
+        return {id: self._elements[id].to_json() for id in self.updated_since(version)}
+
+    def updated_since(self, version: int) -> list[str]:
+        """The ids of the elements updated after ``version``."""
+        return [id for id, changed in self._versions.items() if changed > version]
 
     def snapshot(self) -> dict[str, JSON]:
         """``to_json()`` of every element."""
