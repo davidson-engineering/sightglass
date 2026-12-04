@@ -33,6 +33,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import errno
+import functools
 import hmac
 import json
 import logging
@@ -49,6 +50,7 @@ from typing import Any
 from aiohttp import WSCloseCode, WSMsgType, web
 
 from ..decoders import DecodeError, KeyValueDecoder, flatten
+from ..elements import Sparkline
 from ..monitor import THEMES, TITLE, Monitor, WriteError
 from ..signals import RESOLUTION, slot_at
 
@@ -65,6 +67,10 @@ HISTORY_POINT_BUDGET = 1_000_000
 fewer (5000 ids, 200 each), so a page can load the answer."""
 HISTORY_SLICE = 0.002
 """Seconds of reducing ids between handing the event loop back."""
+dumps = functools.partial(json.dumps, allow_nan=False)
+"""What pages are sent: JSON has no NaN or infinity. Elements show those as
+no value; this makes any other way one could get out fail in tests, not in
+a page that drops the message."""
 
 # /_sightglass/theme.js, loaded in a page's <head>: applies the viewer's
 # theme before anything is drawn (no flash of the other one).
@@ -296,7 +302,7 @@ class WebDashboard:
         return web.Response(text=script, content_type="text/javascript")
 
     async def _values(self, request: web.Request) -> web.Response:
-        return web.json_response(request.app[MONITOR_KEY].snapshot())
+        return web.json_response(request.app[MONITOR_KEY].snapshot(), dumps=dumps)
 
     async def _history(self, request: web.Request) -> web.Response:
         history = request.app[MONITOR_KEY].history
@@ -396,34 +402,27 @@ class WebDashboard:
         )
         try:
             snapshot = self._snapshot(monitor)
-            await ws.send_json(snapshot)
-            sent = dict(snapshot["values"])  # what this page last received, by id
+            await ws.send_json(snapshot, dumps=dumps)
+            sent = _Sent(monitor, snapshot["values"])
             self._record_sent(id(ws), version)
             while not ws.closed:
                 latest = await monitor.wait_for_change(version)
                 if monitor.layout_version != layout:  # elements added: redraw
                     layout = monitor.layout_version
                     snapshot = self._snapshot(monitor)
-                    await ws.send_json(snapshot)
-                    sent = dict(snapshot["values"])
+                    await ws.send_json(snapshot, dumps=dumps)
+                    sent = _Sent(monitor, snapshot["values"])
                 else:
                     merged += latest - version - 1
-                    values: dict[str, Any] = {}
-                    fresh: list[str] = []
-                    for key, value in monitor.changes_since(version).items():
-                        # Arrived again unchanged: the page only needs to know
-                        # it arrived (for data-stale-after), not the value.
-                        if key in sent and sent[key] == value:
-                            fresh.append(key)
-                        else:
-                            values[key] = sent[key] = value
+                    values, fresh = sent.since(monitor, version)
                     await ws.send_json(
                         {
                             "type": "update",
                             "values": values,
                             "fresh": fresh,
                             "merged": merged,
-                        }
+                        },
+                        dumps=dumps,
                     )
                 version = latest
                 self._record_sent(id(ws), version)
@@ -444,7 +443,8 @@ class WebDashboard:
                     "debug": self.debug,
                     "feeds": monitor.feeds() if self.debug else [],
                     **monitor.signals.snapshot(now),
-                }
+                },
+                dumps=dumps,
             )
             feeds_at = now
             sent = slot_at(now)  # the newest slot the page has
@@ -469,11 +469,53 @@ class WebDashboard:
                     ):  # figures over seconds: not every slot
                         message["feeds"] = monitor.feeds()
                         feeds_at = now
-                    await ws.send_json(message)
+                    await ws.send_json(message, dumps=dumps)
                     sent = slot
                 await asyncio.sleep(1 / self.fps)
         except ConnectionError:
             pass
+
+
+class _Sent:
+    """What one page was last sent, so each update carries only what changed:
+    a value that arrived again unchanged is listed in ``fresh`` (the page
+    only needs to know it arrived, for data-stale-after), and a Sparkline
+    sends its new points (:meth:`Sparkline.delta`), which the page adds to
+    the list it has."""
+
+    def __init__(self, monitor: Monitor, snapshot: dict[str, Any]) -> None:
+        self.values = dict(snapshot)  # by id: to_json(), or a Sparkline's text
+        self.marks: dict[str, tuple[int, int]] = {}  # by Sparkline id
+        for element in monitor:
+            if isinstance(element, Sparkline) and element.id in self.values:
+                self.marks[element.id] = element.mark()
+                self.values[element.id] = self.values[element.id]["text"]
+
+    def since(self, monitor: Monitor, version: int) -> tuple[dict[str, Any], list[str]]:
+        """The ``values`` and ``fresh`` of an update for what changed after
+        ``version``."""
+        values: dict[str, Any] = {}
+        fresh: list[str] = []
+        for key in monitor.updated_since(version):
+            element = monitor[key]
+            if isinstance(element, Sparkline) and key in self.marks:
+                value, self.marks[key] = element.delta(self.marks[key])
+                if (
+                    value["values"]
+                    or value["drop"]
+                    or self.values[key] != value["text"]
+                ):
+                    values[key] = value
+                    self.values[key] = value["text"]
+                else:
+                    fresh.append(key)
+                continue
+            value = element.to_json()
+            if key in self.values and self.values[key] == value:
+                fresh.append(key)
+            else:
+                values[key] = self.values[key] = value
+        return values, fresh
 
 
 def _has_display() -> bool:
