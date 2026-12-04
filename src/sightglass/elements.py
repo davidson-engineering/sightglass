@@ -376,8 +376,16 @@ class Sparkline(Element):
         return {**super().describe(), "units": self.units}
 
 
+MIN_CELL_WIDTH = 4  # a table's cells shrink to this in a narrow terminal
+
+
 class Table(Element):
-    """A grid of values. Cells are addressed as ``"<id>.<row>.<column>"``."""
+    """A grid of values. Cells are addressed as ``"<id>.<row>.<column>"``.
+
+    In a terminal narrower than the table, cells shrink to
+    :data:`MIN_CELL_WIDTH`, then the columns that still don't fit are left
+    out, with a line under the table saying how many.
+    """
 
     block = True
 
@@ -407,8 +415,15 @@ class Table(Element):
         if not isinstance(value, Mapping):
             raise TypeError("Table.update expects a mapping of {row: {column: value}}")
         for row, cells in value.items():
-            for column, cell in cells.items():
-                self.update_field(f"{row}.{column}", cell)
+            if not isinstance(cells, Mapping):
+                raise TypeError(
+                    "Table.update expects a mapping of {row: {column: value}}"
+                )
+            for column in cells:
+                if row not in self.values or column not in self.values[row]:
+                    raise self.unknown_field(f"{row}.{column}")
+        for row, cells in value.items():
+            self.values[row].update(cells)
 
     def update_field(self, field: str, value: Any) -> None:
         row, _, column = field.partition(".")
@@ -425,26 +440,35 @@ class Table(Element):
             for row, cells in self.values.items()
         }
 
+    def _fit(self, width: int) -> tuple[int, int]:
+        """How many columns fit in ``width``, and how wide their cells are."""
+        room = width - self.row_label_width - 4  # the label column, two borders
+        # Each column takes its cell, a space either side and a border.
+        smallest = min(self.cell_width, MIN_CELL_WIDTH)
+        shown = min(max(room // (smallest + 3), 0), len(self.columns))
+        if not shown:
+            return 0, self.cell_width
+        return shown, min(self.cell_width, room // shown - 3)
+
     def render(self, width: int) -> str:
-        widths = [self.row_label_width + 2] + [self.cell_width + 2] * len(self.columns)
+        shown, cell_width = self._fit(width)
+        columns = self.columns[:shown]
+        widths = [self.row_label_width + 2] + [cell_width + 2] * shown
 
         def rule(left: str, middle: str, right: str) -> str:
             return left + middle.join("─" * w for w in widths) + right
 
         def line(first: str, cells: list[str]) -> str:
             first = " " + fit(first, self.row_label_width) + " "
-            rest = [
-                " " + fit(c.center(self.cell_width), self.cell_width) + " "
-                for c in cells
-            ]
+            rest = [" " + fit(c.center(cell_width), cell_width) + " " for c in cells]
             return "│" + "│".join([first, *rest]) + "│"
 
-        lines = [rule("┌", "┬", "┐"), line("", self.columns), rule("├", "┼", "┤")]
+        lines = [rule("┌", "┬", "┐"), line("", columns), rule("├", "┼", "┤")]
         for row in self.rows:
-            lines.append(
-                line(row, [self._cell(self.values[row][c]) for c in self.columns])
-            )
+            lines.append(line(row, [self._cell(self.values[row][c]) for c in columns]))
         lines.append(rule("└", "┴", "┘"))
+        if left := len(self.columns) - shown:
+            lines.append(f"+ {left} more column{'s' if left != 1 else ''}")
         return "\n".join(lines)
 
     def describe(self) -> dict[str, JSON]:

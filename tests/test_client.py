@@ -106,3 +106,34 @@ def test_client_needs_no_optional_dependencies():
         "assert not loaded, loaded\n"
     )
     subprocess.run([sys.executable, "-c", script], check=True, timeout=20)
+
+
+def test_client_warns_in_each_outage_and_counts_what_it_dropped(caplog):
+    port = free_port()
+    url = f"http://127.0.0.1:{port}"
+    client = Client(url, max_pending=5, interval=0.01, exit_timeout=0.1)
+    monitor = None
+    try:
+        for _outage in range(2):
+            caplog.clear()
+            for i in range(40):
+                client.set("x", i)
+            assert caplog.text.count("dropping the oldest updates beyond 5") == 1
+            monitor = Monitor().start(outputs=[WebDashboard(port=port, announce=False)])
+            assert client.flush(timeout=5)
+            assert "update(s) for the dashboard" in caplog.text
+            monitor.stop()
+            monitor = None
+    finally:
+        if monitor:
+            monitor.stop()
+        client.close(timeout=0)
+
+
+def test_close_reports_updates_it_could_not_deliver(caplog):
+    client = Client(f"http://127.0.0.1:{free_port()}", max_pending=5, exit_timeout=0.1)
+    for i in range(40):
+        client.set("x", i)
+    client.close()
+    assert "Closing with 5 update(s) unsent" in caplog.text
+    assert "35 dropped" in caplog.text
