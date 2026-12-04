@@ -90,3 +90,19 @@ def test_boxed():
         "│ there    │",
         "└──────────┘",
     ]
+
+
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [
+        ({"precision": -1}, "precision must be 0 or more, not -1"),
+        ({"width": -1}, "width must be 0 or more, not -1"),
+    ],
+)
+def test_text_format_refuses_settings_that_cant_work(settings, message):
+    with pytest.raises(ValueError, match=message):
+        TextFormat(**settings)
+
+
+def test_text_format_takes_zero_precision_and_width():
+    assert TextFormat(precision=0, width=0).format(2.6) == "3"

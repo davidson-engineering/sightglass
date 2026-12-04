@@ -565,6 +565,8 @@ class LogMonitor(Element):
         border: bool = False,
     ):
         super().__init__(id, label=label, border=border)
+        if lines < 1:
+            raise ValueError(f"lines must be at least 1, not {lines}")
         self.lines = lines
         self.timestamp = timestamp
         self.timestamp_format = timestamp_format

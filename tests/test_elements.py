@@ -343,6 +343,15 @@ def test_sparkline_keeps_whole_numbers_whole():
     assert text.to_json() == "0.0205078"
 
 
+def test_log_monitor_needs_a_line_to_show():
+    with pytest.raises(ValueError, match="lines must be at least 1, not 0"):
+        LogMonitor("g", lines=0)
+    log = LogMonitor("g", lines=1)
+    log.update("first")
+    log.update("second")
+    assert log.to_json() == "second"
+
+
 # A page's live connection gets a Sparkline's new points, not its whole
 # history: Sparkline.delta(mark) against what that page last had.
 

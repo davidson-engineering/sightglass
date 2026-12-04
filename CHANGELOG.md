@@ -14,6 +14,7 @@ described on the project's GitHub releases page.
 ### Fixed
 
 - An update with an empty id, or an id with an empty part between dots (`""`, `x.`, `.y`, `a..b`), no longer stops a dashboard fed through a pipe, or makes `POST /update` answer 500. The id is rejected and counted, as an id `strict` refuses is, and the rest of the update still applies.
+- `TextFormat` with a negative `precision` or `width`, and `LogMonitor` with `lines` below 1, raise `ValueError` when made. Before, the format failed on every value it was given, and the log showed nothing.
 - `--config` names a file it can't read (`can't read nope.toml: No such file or directory`), and a REST source's bad `interval` names its `[[source]]` once, not twice.
 - Values that could never work are refused at start, in one line naming the option: `--binary` with a byte outside 0 to 255 or an empty name, `--csv` with an empty field name, and `--stale-after` of 0 or less. `CsvDecoder`, `BinaryFrameDecoder` and `WebDashboard(stale_after=...)` raise `ValueError` for the same, so config files and Python callers get the same checks.
 - `sightglass --port` outside 0 to 65535 (with `--config` or `--demo` too) prints one error line instead of a traceback, and `WebDashboard(port=...)` raises `ValueError` for one.
