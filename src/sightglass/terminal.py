@@ -11,7 +11,7 @@ from collections.abc import Callable
 from typing import TextIO
 
 from .elements import Element
-from .formatting import Style, boxed, visible_len
+from .formatting import Style, boxed, fit, visible_len
 from .monitor import Group, Monitor
 
 Screen = Callable[[Monitor, int, int], str]
@@ -141,9 +141,19 @@ class TerminalDisplay:
 def _render_element(element: Element, width: int) -> str:
     if element.border:
         return boxed(element.render(width - 4), width, element.label)
+    text = _clip(element.render(width), width)
     if element.block:  # a table or log: label it with a heading line
-        return f"{HEADING.apply(element.label)}\n{element.render(width)}"
-    return element.render(width)
+        return f"{_clip(HEADING.apply(element.label), width)}\n{text}"
+    return text
+
+
+def _clip(text: str, width: int) -> str:
+    """``text`` with each line cut to ``width``: a line the terminal wrapped
+    would push the rest of the frame down. Lines that fit keep their style."""
+    return "\n".join(
+        line if visible_len(line) <= width else fit(line, width)
+        for line in text.split("\n")
+    )
 
 
 def _render_item(item: Element | Group, width: int) -> str:
