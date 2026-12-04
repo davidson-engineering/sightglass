@@ -555,3 +555,19 @@ def test_empty_id_parts_are_rejected_not_raised(bad):
     assert monitor["ok"].value == 2
     assert monitor.rejected == 1
     assert bad not in monitor
+
+
+def test_table_row_that_is_not_a_mapping_is_rejected_alone():
+    m = Monitor()
+    m.add(Table("t", rows=["r"], columns=["c"]))
+    m.update({"t": {"r": 5}, "other": 1})
+    assert m.rejected == 1
+    assert m["other"].text == "1"
+
+
+def test_table_with_an_unknown_cell_leaves_the_table_unchanged():
+    m = Monitor()
+    m.add(Table("t", rows=["r"], columns=["c"]))
+    m.update({"t": {"r": {"c": 1, "nope": 2}}})
+    assert m.rejected == 1
+    assert m["t"].values == {"r": {"c": ""}}

@@ -67,7 +67,8 @@ class Client:
         self._condition = threading.Condition()
         self._flushing = False
         self._closing = False
-        self._dropped = 0
+        self._dropped = 0  # dropped since the last report
+        self._warned = False  # warned about dropping in this outage
         self._thread = threading.Thread(
             target=self._send_forever, name="sightglass client", daemon=True
         )
@@ -87,7 +88,8 @@ class Client:
             overflow = len(self._pending) - self.max_pending
             if overflow > 0:
                 del self._pending[:overflow]
-                if not self._dropped:
+                if not self._warned:
+                    self._warned = True
                     logger.warning(
                         "Dashboard at %s unreachable; dropping the oldest updates "
                         "beyond %d",
@@ -115,6 +117,14 @@ class Client:
             return
         self.flush(self.exit_timeout if timeout is None else timeout)
         with self._condition:
+            if self._pending or self._dropped:
+                logger.warning(
+                    "Closing with %d update(s) unsent to the dashboard at %s"
+                    " and %d dropped",
+                    len(self._pending),
+                    self.url,
+                    self._dropped,
+                )
             self._closing = True
             self._condition.notify_all()
         self._thread.join(1)
@@ -159,10 +169,18 @@ class Client:
                             lambda: self._closing, min(0.1 * 2**failures, 2.0)
                         )
                     continue
-            if failures:
-                logger.info("Reached the dashboard at %s", self.url)
-            failures = 0
             with self._condition:
+                if failures:
+                    logger.info("Reached the dashboard at %s", self.url)
+                if self._dropped:
+                    logger.warning(
+                        "Dropped %d update(s) for the dashboard at %s",
+                        self._dropped,
+                        self.url,
+                    )
+                self._dropped = 0
+                self._warned = False
+                failures = 0
                 del self._pending[: len(batch)]
                 self._condition.notify_all()
                 self._condition.wait_for(
