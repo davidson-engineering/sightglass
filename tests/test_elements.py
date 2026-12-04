@@ -197,6 +197,26 @@ def test_coordinate():
         pos.update([1, 2])
 
 
+@pytest.mark.parametrize("text", ["1,2", "abc", b"1,2"])
+def test_coordinate_refuses_text_rather_than_split_it(text):
+    pos = Coordinate("pos")
+    pos.update([1, 2, 3])
+    with pytest.raises(TypeError, match=r"pos\.x"):
+        pos.update(text)
+    assert pos.values == {"x": 1, "y": 2, "z": 3}  # no axis changed
+
+
+def test_coordinate_takes_text_one_axis_at_a_time():
+    monitor = Monitor()
+    monitor.add(Coordinate("pos"))
+    monitor.update({"pos": "1,2"})  # as curl -d 'pos=1,2' sends it
+    assert monitor.rejected == 1
+    assert monitor["pos"].to_json() == {"x": "-", "y": "-", "z": "-"}
+    monitor.set("pos.x", "1.5")
+    monitor.update({"pos": {"y": 2}})
+    assert monitor["pos"].to_json() == {"x": "+1.5000", "y": "+2.0000", "z": "-"}
+
+
 def test_counters():
     jobs = Counters("jobs.totals", ["submitted", "done", "failed"], label="Jobs")
     assert jobs.to_json() == {"submitted": "-", "done": "-", "failed": "-"}
