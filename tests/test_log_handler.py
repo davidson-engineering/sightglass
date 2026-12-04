@@ -91,7 +91,11 @@ def test_a_client_never_sends_its_own_failures_through_itself(logger):
     try:
         for n in range(5):
             logger.warning("w%d", n)
-        assert [u["log"] for u in client._pending] == ["WARNING w3", "WARNING w4"]
+        sent = [u["log"] for u in client._pending]
+        # The newest kept, the oldest dropped; w0 too unless its post is still
+        # out (#112 keeps updates in flight). Never the client's own warning.
+        assert sent[-1] == "WARNING w4" and len(sent) == 2
+        assert all(line.startswith("WARNING w") for line in sent)
     finally:
         logging.getLogger("sightglass.client").removeHandler(handler)
         client.close(timeout=0)
