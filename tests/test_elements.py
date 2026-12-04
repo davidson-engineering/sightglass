@@ -85,6 +85,38 @@ def test_table_cells_are_fields():
         table.update_field("c.x", 1)
 
 
+@pytest.mark.parametrize("width", [20, 40, 80])
+@pytest.mark.parametrize("columns", [2, 6])
+def test_table_fits_its_width(width, columns):
+    table = Table(
+        "t", rows=["first", "second"], columns=[f"c{i}" for i in range(columns)]
+    )
+    table.update_field("first.c0", "a value longer than any cell")
+    lines = table.render(width).split("\n")
+    assert max(visible_len(line) for line in lines) <= width
+
+
+def test_table_shrinks_its_cells_before_leaving_out_columns():
+    table = Table("t", rows=["a"], columns=["b", "c"], cell_width=12)
+    assert table.render(80).split("\n")[0] == "┌───┬──────────────┬──────────────┐"
+    assert table.render(25).split("\n")[0] == "┌───┬─────────┬─────────┐"
+
+
+def test_table_says_how_many_columns_it_left_out():
+    table = Table("t", rows=["row"], columns=[f"c{i}" for i in range(6)])
+    lines = table.render(40).split("\n")
+    assert lines[1].split("│")[1:-1] == [
+        "     ", "   c0  ", "   c1  ", "   c2  ", "   c3  ",
+    ]  # fmt: skip
+    assert lines[-1] == "+ 2 more columns"
+    assert lines[-2].startswith("└")
+    assert (
+        Table("t", rows=["r"], columns=["a", "b"])
+        .render(16)
+        .endswith("+ 1 more column")
+    )
+
+
 def test_log_monitor_keeps_latest_lines():
     log = LogMonitor("log", lines=3)
     for message in ["one", "two", "three", "four"]:
