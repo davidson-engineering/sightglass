@@ -343,6 +343,71 @@ def test_sparkline_keeps_whole_numbers_whole():
     assert text.to_json() == "0.0205078"
 
 
+# A page's live connection gets a Sparkline's new points, not its whole
+# history: Sparkline.delta(mark) against what that page last had.
+
+
+def apply_delta(page: list, delta: dict, points: int) -> list:
+    """What sightglass.js does with a delta."""
+    kept = page[: len(page) - delta["drop"]]
+    return (kept + delta["values"])[-points:]
+
+
+def test_sparkline_delta_carries_only_the_new_points():
+    spark = Sparkline("s", points=300)
+    for v in range(300):
+        spark.update(v)
+    mark = spark.mark()
+    spark.update(1000)
+    delta, mark = spark.delta(mark)
+    assert delta == {"text": "1000", "values": [1000], "drop": 0}
+    assert spark.delta(mark)[0] == {"text": "1000", "values": [], "drop": 0}
+
+
+def test_sparkline_delta_replaces_the_last_point_of_an_interval(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr("sightglass.elements.monotonic", lambda: now[0])
+    spark = Sparkline("s", points=5, interval=1)
+    spark.update(1)
+    mark = spark.mark()
+    spark.update(2)  # the same interval: replaces 1
+    delta, mark = spark.delta(mark)
+    assert delta == {"text": "2", "values": [2], "drop": 1}
+    now[0] = 1.5
+    spark.update(3)
+    assert apply_delta([2], spark.delta(mark)[0], 5) == [2, 3]
+
+
+def test_sparkline_delta_sends_everything_to_a_page_far_behind():
+    spark = Sparkline("s", points=3)
+    spark.update(1)
+    mark = spark.mark()
+    for v in range(2, 10):
+        spark.update(v)
+    delta, _ = spark.delta(mark)
+    assert delta == {"text": "9", "values": [7, 8, 9], "drop": 1}
+
+
+@pytest.mark.parametrize("interval", [None, 1])
+def test_a_page_following_deltas_has_the_whole_history(monkeypatch, interval):
+    import random
+
+    clock = [0.0]
+    monkeypatch.setattr("sightglass.elements.monotonic", lambda: clock[0])
+    rng = random.Random(4)
+    spark = Sparkline("s", points=7, interval=interval)
+    page = list(spark.to_json()["values"])
+    mark = spark.mark()
+    for _ in range(500):
+        for _ in range(rng.choice([0, 1, 1, 2, 5, 12])):  # merged frames too
+            clock[0] += rng.choice([0.1, 0.4, 1.2])
+            spark.update(rng.choice([rng.randint(0, 9), float("nan")]))
+        delta, mark = spark.delta(mark)
+        page = apply_delta(page, delta, 7)
+        assert page == spark.to_json()["values"]
+        assert delta["text"] == spark.text
+
+
 # A non-finite number is "no value": devices send NaN for "no reading". It
 # must never reach the page as a bare NaN (not JSON) or the terminal as a
 # number it can't draw.

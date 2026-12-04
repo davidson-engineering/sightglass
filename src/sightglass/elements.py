@@ -295,6 +295,9 @@ class Sparkline(Element):
     second can chart a longer period (``points * interval`` seconds). The
     number shown is always the latest value. NaN or an infinity shows no
     value and is left out of the chart.
+
+    Pages are sent the whole list once, then only the points added since
+    (:meth:`delta`).
     """
 
     def __init__(
@@ -324,6 +327,8 @@ class Sparkline(Element):
         self.style = style
         self.history: deque[int | float] = deque(maxlen=points)
         self._point_started = 0.0
+        self._added = 0  # points ever appended
+        self._changes = 0  # points ever appended or replaced
         self._no_value = False  # the latest value was NaN or an infinity
 
     def update(self, value: Any) -> None:
@@ -340,9 +345,12 @@ class Sparkline(Element):
             now = monotonic()
             if self.history and now - self._point_started < self.interval:
                 self.history[-1] = point
+                self._changes += 1
                 return
             self._point_started = now
         self.history.append(point)
+        self._added += 1
+        self._changes += 1
 
     @property
     def text(self) -> str:
@@ -354,6 +362,35 @@ class Sparkline(Element):
 
     def to_json(self) -> JSON:
         return {"text": self.text, "values": list(self.history)}
+
+    def mark(self) -> tuple[int, int]:
+        """Where the points are now, for a later :meth:`delta`."""
+        return self._added, self._changes
+
+    def delta(self, mark: tuple[int, int]) -> tuple[JSON, tuple[int, int]]:
+        """What changed since ``mark``, and the new mark.
+
+        A page holding ``to_json()["values"]`` as of ``mark`` drops its last
+        ``drop`` points, appends ``values`` and keeps the last ``points``:
+        then it holds ``to_json()["values"]`` as of now. One new point costs
+        one number, not the whole list.
+        """
+        added, changes = mark
+        new = self._added - added
+        if changes == self._changes:
+            values: list[int | float] = []
+            drop = 0
+        else:
+            # With an interval the page's last point may have been replaced
+            # since (only the last point ever is), so it is sent again.
+            drop = 1 if self.interval is not None and added else 0
+            if new + drop > len(self.history):  # far behind: everything
+                drop = min(added, self.points)
+                new = len(self.history)
+            else:
+                new += drop
+            values = list(self.history)[len(self.history) - new :]
+        return {"text": self.text, "values": values, "drop": drop}, self.mark()
 
     def render(self, width: int) -> str:
         chart_width = max(width - self.label_width - 2 - len(self.text), 1)
@@ -373,7 +410,12 @@ class Sparkline(Element):
         return f"{label} {chart.ljust(chart_width)} {styled(self.text, self.style)}"
 
     def describe(self) -> dict[str, JSON]:
-        return {**super().describe(), "units": self.units}
+        return {**super().describe(), "units": self.units, "points": self.points}
+
+    @property
+    def points(self) -> int:
+        """How many values the chart keeps."""
+        return self.history.maxlen or 0
 
 
 MIN_CELL_WIDTH = 4  # a table's cells shrink to this in a narrow terminal
