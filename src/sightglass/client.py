@@ -25,6 +25,7 @@ import json
 import logging
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Mapping
 from typing import Any, Self
@@ -32,13 +33,17 @@ from typing import Any, Self
 logger = logging.getLogger(__name__)
 
 DEFAULT_URL = "http://127.0.0.1:8080"
+# The most one request sends: a dashboard takes up to 1 MiB. A backlog piled
+# up while it was down goes in several, oldest first.
+MAX_BODY = 512 * 1024
 
 
 class Client:
     """Sends updates to a :class:`~sightglass.WebDashboard` over HTTP.
 
     Args:
-        url: the dashboard's address (as printed when it starts).
+        url: the dashboard's address (as printed when it starts), with
+            ``http://`` or ``https://``; anything else raises ValueError.
         token: the dashboard's ``token``, if it has one.
         interval: seconds to gather updates before each send.
         max_pending: updates kept while the dashboard is unreachable; the
@@ -65,7 +70,10 @@ class Client:
         self._condition = threading.Condition()
         self._flushing = False
         self._closing = False
-        self._dropped = 0
+        self._dropped = 0  # dropped since the last report
+        self._warned = False  # warned about dropping in this outage
+        self._sending = 0  # the first updates in _pending: a post in flight
+        self._max_body = MAX_BODY  # halved by each 413: a smaller limit
         self._thread = threading.Thread(
             target=self._send_forever, name="sightglass client", daemon=True
         )
@@ -84,8 +92,11 @@ class Client:
             self._pending.extend(dict(update) for update in updates)
             overflow = len(self._pending) - self.max_pending
             if overflow > 0:
-                del self._pending[:overflow]
-                if not self._dropped:
+                # The oldest not being sent: removing ones in flight would
+                # make the send remove as many unsent ones when it finishes.
+                del self._pending[self._sending : self._sending + overflow]
+                if not self._warned:
+                    self._warned = True
                     logger.warning(
                         "Dashboard at %s unreachable; dropping the oldest updates "
                         "beyond %d",
@@ -113,6 +124,14 @@ class Client:
             return
         self.flush(self.exit_timeout if timeout is None else timeout)
         with self._condition:
+            if self._pending or self._dropped:
+                logger.warning(
+                    "Closing with %d update(s) unsent to the dashboard at %s"
+                    " and %d dropped",
+                    len(self._pending),
+                    self.url,
+                    self._dropped,
+                )
             self._closing = True
             self._condition.notify_all()
         self._thread.join(1)
@@ -131,17 +150,28 @@ class Client:
                 self._condition.wait_for(lambda: self._pending or self._closing)
                 if self._closing:
                     return
-                batch = list(self._pending)
+                queued = list(self._pending)
+                self._sending = len(queued)  # until we know how many go
+            body, count = _encode(queued, self._max_body)  # off the lock
+            backlog = count < len(queued)  # more than one post holds
+            with self._condition:
+                self._sending = count
             try:
-                _post(self.url, batch, self.token, timeout=5)
+                _post(self.url, body, self.token, timeout=5)
             except (OSError, ValueError) as error:
+                if _too_large(error) and count > 1:
+                    # The dashboard takes less than we sent: send less.
+                    self._max_body = max(len(body) // 2, 1)
+                    with self._condition:
+                        self._sending = 0
+                    continue
                 if _refused(error):
                     # The dashboard rejected these (bad token or data): retrying
                     # won't help, so report and drop them instead of blocking.
                     logger.error(
                         "Dashboard at %s rejected %d update(s): %s",
                         self.url,
-                        len(batch),
+                        count,
                         _reason(error),
                     )
                 else:
@@ -153,16 +183,28 @@ class Client:
                             _reason(error),
                         )
                     with self._condition:  # back off, but wake up to close
+                        self._sending = 0
                         self._condition.wait_for(
                             lambda: self._closing, min(0.1 * 2**failures, 2.0)
                         )
                     continue
-            if failures:
-                logger.info("Reached the dashboard at %s", self.url)
-            failures = 0
             with self._condition:
-                del self._pending[: len(batch)]
+                if failures:
+                    logger.info("Reached the dashboard at %s", self.url)
+                if self._dropped:
+                    logger.warning(
+                        "Dropped %d update(s) for the dashboard at %s",
+                        self._dropped,
+                        self.url,
+                    )
+                self._dropped = 0
+                self._warned = False
+                failures = 0
+                del self._pending[:count]
+                self._sending = 0
                 self._condition.notify_all()
+                if backlog:
+                    continue  # send the rest of it now
                 self._condition.wait_for(
                     lambda: self._flushing or self._closing, self.interval
                 )
@@ -175,10 +217,11 @@ def send(
     token: str | None = None,
     timeout: float = 5.0,
 ) -> None:
-    """Send one ``{id: value}`` mapping now, raising ConnectionError on failure."""
+    """Send one ``{id: value}`` mapping now, raising ConnectionError on failure
+    (ValueError for a URL without ``http://`` or ``https://``)."""
     target = _update_url(url)
     try:
-        _post(target, [dict(updates)], token, timeout)
+        _post(target, _encode([dict(updates)], None)[0], token, timeout)
     except (OSError, ValueError) as error:
         raise ConnectionError(
             f"can't send to the dashboard at {target}: {_reason(error)}"
@@ -186,14 +229,33 @@ def send(
 
 
 def _update_url(url: str) -> str:
+    """The dashboard's ``POST /update`` address. A URL that could never work
+    (``localhost:8080``, ``ftp://x``) raises ValueError now, rather than
+    being retried for as long as the program runs."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+        raise ValueError(f"the dashboard's URL needs http:// or https://, not {url!r}")
     url = url.rstrip("/")
     return url if url.endswith("/update") else f"{url}/update"
 
 
-def _post(
-    url: str, updates: list[dict[str, Any]], token: str | None, timeout: float
-) -> None:
-    body = json.dumps(updates, default=str).encode()
+def _encode(updates: list[dict[str, Any]], limit: int | None) -> tuple[bytes, int]:
+    """The JSON body of the first updates that fit in ``limit`` bytes (at
+    least one, however large), and how many it holds."""
+    if limit is None:
+        return json.dumps(updates, default=str).encode(), len(updates)
+    parts: list[bytes] = []
+    size = 2  # the brackets
+    for update in updates:
+        part = json.dumps(update, default=str).encode()
+        if parts and size + len(part) + 1 > limit:
+            break
+        parts.append(part)
+        size += len(part) + 1
+    return b"[" + b",".join(parts) + b"]", len(parts)
+
+
+def _post(url: str, body: bytes, token: str | None, timeout: float) -> None:
     headers = {"Content-Type": "application/json"}
     if token is not None:
         headers["Authorization"] = f"Bearer {token}"
@@ -217,6 +279,10 @@ class HTTPFailure(OSError):
 
 def _refused(error: BaseException) -> bool:
     return isinstance(error, HTTPFailure) and 400 <= error.code < 500
+
+
+def _too_large(error: BaseException) -> bool:
+    return isinstance(error, HTTPFailure) and error.code == 413
 
 
 def _reason(error: BaseException) -> str:
