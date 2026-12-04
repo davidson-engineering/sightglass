@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import math
 import re
 import sys
 from collections.abc import Sequence
@@ -248,6 +249,10 @@ def build(args: argparse.Namespace) -> tuple[Monitor, list[Source], list[Output]
         monitor = Monitor()
     if args.max_elements < 1:
         raise ValueError("--max-elements must be at least 1")
+    if args.stale_after is not None and not (
+        args.stale_after > 0 and math.isfinite(args.stale_after)
+    ):
+        raise ValueError("--stale-after must be a positive number of seconds")
     monitor.max_elements = args.max_elements
     if args.history is not None:
         monitor.history = History(args.history)
@@ -499,7 +504,10 @@ def split_names(text: str) -> list[str]:
 def decoder(args: argparse.Namespace) -> Decoder:
     """How a --serial or --zmq device's messages become values."""
     if args.csv:
-        return CsvDecoder([name.strip() for name in args.csv.split(",")])
+        try:
+            return CsvDecoder([name.strip() for name in args.csv.split(",")])
+        except ValueError as error:
+            raise ValueError(f"--csv {args.csv}: {error}") from None
     if args.json:
         return JsonDecoder()
     if args.binary:
@@ -509,7 +517,10 @@ def decoder(args: argparse.Namespace) -> Decoder:
             if not sep or not byte.strip().isdigit():
                 raise ValueError(f"--binary expects BYTE=NAME pairs, got {pair!r}")
             names[int(byte)] = name.strip()
-        return BinaryFrameDecoder(names)
+        try:
+            return BinaryFrameDecoder(names)
+        except ValueError as error:
+            raise ValueError(f"--binary {args.binary}: {error}") from None
     return KeyValueDecoder()
 
 
