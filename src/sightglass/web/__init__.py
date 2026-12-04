@@ -33,6 +33,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import errno
+import functools
 import hmac
 import json
 import logging
@@ -66,6 +67,10 @@ HISTORY_POINT_BUDGET = 1_000_000
 fewer (5000 ids, 200 each), so a page can load the answer."""
 HISTORY_SLICE = 0.002
 """Seconds of reducing ids between handing the event loop back."""
+dumps = functools.partial(json.dumps, allow_nan=False)
+"""What pages are sent: JSON has no NaN or infinity. Elements show those as
+no value; this makes any other way one could get out fail in tests, not in
+a page that drops the message."""
 
 # /_sightglass/theme.js, loaded in a page's <head>: applies the viewer's
 # theme before anything is drawn (no flash of the other one).
@@ -297,7 +302,7 @@ class WebDashboard:
         return web.Response(text=script, content_type="text/javascript")
 
     async def _values(self, request: web.Request) -> web.Response:
-        return web.json_response(request.app[MONITOR_KEY].snapshot())
+        return web.json_response(request.app[MONITOR_KEY].snapshot(), dumps=dumps)
 
     async def _history(self, request: web.Request) -> web.Response:
         history = request.app[MONITOR_KEY].history
@@ -397,7 +402,7 @@ class WebDashboard:
         )
         try:
             snapshot = self._snapshot(monitor)
-            await ws.send_json(snapshot)
+            await ws.send_json(snapshot, dumps=dumps)
             sent = _Sent(monitor, snapshot["values"])
             self._record_sent(id(ws), version)
             while not ws.closed:
@@ -405,7 +410,7 @@ class WebDashboard:
                 if monitor.layout_version != layout:  # elements added: redraw
                     layout = monitor.layout_version
                     snapshot = self._snapshot(monitor)
-                    await ws.send_json(snapshot)
+                    await ws.send_json(snapshot, dumps=dumps)
                     sent = _Sent(monitor, snapshot["values"])
                 else:
                     merged += latest - version - 1
@@ -416,7 +421,8 @@ class WebDashboard:
                             "values": values,
                             "fresh": fresh,
                             "merged": merged,
-                        }
+                        },
+                        dumps=dumps,
                     )
                 version = latest
                 self._record_sent(id(ws), version)
@@ -437,7 +443,8 @@ class WebDashboard:
                     "debug": self.debug,
                     "feeds": monitor.feeds() if self.debug else [],
                     **monitor.signals.snapshot(now),
-                }
+                },
+                dumps=dumps,
             )
             feeds_at = now
             sent = slot_at(now)  # the newest slot the page has
@@ -462,7 +469,7 @@ class WebDashboard:
                     ):  # figures over seconds: not every slot
                         message["feeds"] = monitor.feeds()
                         feeds_at = now
-                    await ws.send_json(message)
+                    await ws.send_json(message, dumps=dumps)
                     sent = slot
                 await asyncio.sleep(1 / self.fps)
         except ConnectionError:

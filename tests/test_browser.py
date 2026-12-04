@@ -388,6 +388,18 @@ async def test_page_marks_quiet_sources_and_a_lost_connection(page, serve):
     await expect(html).to_have_attribute("data-connection", "closed")
 
 
+async def test_a_page_opened_after_a_nan_still_shows_every_element(page, serve):
+    monitor = Monitor()
+    monitor.add(Sparkline("rate", label="Rate"))
+    url = serve(None, monitor)
+    monitor.update({"rate": 1, "status": "ok"})
+    monitor.update({"rate": float("nan")})  # a device's "no reading"
+    await page.goto(url)
+    await expect(page.locator(".row", has_text="status")).to_contain_text("ok")
+    await expect(page.locator(".row", has_text="Rate")).to_contain_text("-")
+    await expect(page.locator("#connection")).to_have_text("Live")
+
+
 async def test_generic_page_draws_declared_and_new_elements(page, serve):
     monitor = Monitor()
     monitor.add(ProgressBar("job", label="Job"))

@@ -25,6 +25,7 @@ import json
 import logging
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Mapping
 from typing import Any, Self
@@ -38,7 +39,8 @@ class Client:
     """Sends updates to a :class:`~sightglass.WebDashboard` over HTTP.
 
     Args:
-        url: the dashboard's address (as printed when it starts).
+        url: the dashboard's address (as printed when it starts), with
+            ``http://`` or ``https://``; anything else raises ValueError.
         token: the dashboard's ``token``, if it has one.
         interval: seconds to gather updates before each send.
         max_pending: updates kept while the dashboard is unreachable; the
@@ -65,7 +67,8 @@ class Client:
         self._condition = threading.Condition()
         self._flushing = False
         self._closing = False
-        self._dropped = 0
+        self._dropped = 0  # dropped since the last report
+        self._warned = False  # warned about dropping in this outage
         self._thread = threading.Thread(
             target=self._send_forever, name="sightglass client", daemon=True
         )
@@ -85,7 +88,8 @@ class Client:
             overflow = len(self._pending) - self.max_pending
             if overflow > 0:
                 del self._pending[:overflow]
-                if not self._dropped:
+                if not self._warned:
+                    self._warned = True
                     logger.warning(
                         "Dashboard at %s unreachable; dropping the oldest updates "
                         "beyond %d",
@@ -113,6 +117,14 @@ class Client:
             return
         self.flush(self.exit_timeout if timeout is None else timeout)
         with self._condition:
+            if self._pending or self._dropped:
+                logger.warning(
+                    "Closing with %d update(s) unsent to the dashboard at %s"
+                    " and %d dropped",
+                    len(self._pending),
+                    self.url,
+                    self._dropped,
+                )
             self._closing = True
             self._condition.notify_all()
         self._thread.join(1)
@@ -157,10 +169,18 @@ class Client:
                             lambda: self._closing, min(0.1 * 2**failures, 2.0)
                         )
                     continue
-            if failures:
-                logger.info("Reached the dashboard at %s", self.url)
-            failures = 0
             with self._condition:
+                if failures:
+                    logger.info("Reached the dashboard at %s", self.url)
+                if self._dropped:
+                    logger.warning(
+                        "Dropped %d update(s) for the dashboard at %s",
+                        self._dropped,
+                        self.url,
+                    )
+                self._dropped = 0
+                self._warned = False
+                failures = 0
                 del self._pending[: len(batch)]
                 self._condition.notify_all()
                 self._condition.wait_for(
@@ -175,7 +195,8 @@ def send(
     token: str | None = None,
     timeout: float = 5.0,
 ) -> None:
-    """Send one ``{id: value}`` mapping now, raising ConnectionError on failure."""
+    """Send one ``{id: value}`` mapping now, raising ConnectionError on failure
+    (ValueError for a URL without ``http://`` or ``https://``)."""
     target = _update_url(url)
     try:
         _post(target, [dict(updates)], token, timeout)
@@ -186,6 +207,12 @@ def send(
 
 
 def _update_url(url: str) -> str:
+    """The dashboard's ``POST /update`` address. A URL that could never work
+    (``localhost:8080``, ``ftp://x``) raises ValueError now, rather than
+    being retried for as long as the program runs."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+        raise ValueError(f"the dashboard's URL needs http:// or https://, not {url!r}")
     url = url.rstrip("/")
     return url if url.endswith("/update") else f"{url}/update"
 

@@ -1,5 +1,6 @@
 import asyncio
 import io
+import json
 import os
 import re
 
@@ -17,6 +18,7 @@ from sightglass import (
     TextElement,
     WebDashboard,
 )
+from sightglass.formatting import visible_len
 from sightglass.monitor import WRITES_ENV
 
 from .conftest import Device, until
@@ -52,6 +54,62 @@ def test_terminal_width_follows_a_narrow_terminal(monkeypatch):
     monkeypatch.setattr("shutil.get_terminal_size", lambda: os.terminal_size((30, 40)))
     frame = TerminalDisplay(width=60).render(make_monitor()).split("\n")
     assert len(frame[1]) == 30
+
+
+LONG = "a status message far longer than the narrowest terminal"
+
+
+def every_element(border: bool) -> Monitor:
+    """One of each element type, with values longer than a narrow terminal."""
+    from sightglass import (
+        Coordinate,
+        Counters,
+        IndicatorLamp,
+        Table,
+    )
+
+    monitor = Monitor()
+    columns = ["c1", "c2", "c3", "c4", "c5", "c6"]
+    monitor.add(
+        TextElement("status", label="a long status label", border=border),
+        ProgressBar("job", label="a long progress label", border=border),
+        RangeBar("speed", units="mm/s", border=border),
+        Sparkline("rate", units="items/s", border=border),
+        LogMonitor("log", border=border),
+        IndicatorLamp("pump", label="a long lamp label", border=border),
+        MachineState("machine", states=["estop", "enabled", "homed"], border=border),
+        Coordinate("pos", units="mm", border=border),
+        Counters("jobs", ["submitted", "done", "failed"], border=border),
+        Table("narrow", rows=["first row"], columns=columns[:2], border=border),
+        Table("wide", rows=["first row"], columns=columns, border=border),
+    )
+    monitor.update(
+        {
+            "status": LONG,
+            "job": 40,
+            "speed": 123456.789,
+            "rate": 1234567,
+            "log": LONG,
+            "pump": True,
+            "machine": 5,
+            "pos": [12345.678, -2345.678, 345.678],
+            "jobs": {"submitted": 123456, "done": 123000, "failed": 456},
+            "narrow.first row.c1": LONG,
+            "wide.first row.c6": LONG,
+        }
+    )
+    return monitor
+
+
+@pytest.mark.parametrize("border", [False, True])
+@pytest.mark.parametrize("width", [20, 40, 80])
+def test_terminal_never_draws_past_its_width(monkeypatch, width, border):
+    monkeypatch.setattr(
+        "shutil.get_terminal_size", lambda: os.terminal_size((width, 200))
+    )
+    frame = TerminalDisplay(width=width).render(every_element(border))
+    too_wide = [line for line in frame.split("\n") if visible_len(line) > width]
+    assert too_wide == []
 
 
 def test_terminal_screen_draws_the_whole_terminal(monkeypatch):
@@ -426,6 +484,25 @@ async def test_a_new_sparkline_point_reaches_pages_alone(client):
     client.monitor.set("rate", 7)
     update = await ws.receive_json(timeout=1)
     assert update["values"]["rate"] == {"text": "7", "values": [7], "drop": 0}
+
+
+async def test_values_are_strict_json_after_a_number_that_is_not_finite(client):
+    client.monitor.add(Sparkline("rate"))
+    response = await client.post(
+        "/update", data='{"rate": NaN, "job": Infinity, "X.velocity": -Infinity}'
+    )
+    assert response.status == 204
+
+    def refuse(constant):
+        raise AssertionError(f"{constant} is not JSON")
+
+    values = json.loads(
+        await (await client.get("/values")).text(), parse_constant=refuse
+    )
+    assert values["rate"]["text"] == values["job"]["text"] == "-"
+    ws = await client.ws_connect("/ws")
+    snapshot = json.loads((await ws.receive(timeout=1)).data, parse_constant=refuse)
+    assert snapshot["values"]["X.velocity"] == {"text": "- mm/s", "ratio": None}
     await ws.close()
 
 
