@@ -424,3 +424,25 @@ def test_pipe_survives_an_empty_id():
         assert values == {"a": "1", "b": "2"}
     finally:
         stop(process)
+
+
+@pytest.mark.parametrize("port", ["70000", "-1"])
+@pytest.mark.parametrize("mode", [[], ["--config", "CONFIG"], ["--demo", "launch"]])
+def test_a_port_out_of_range_is_one_line(tmp_path, port, mode):
+    config = tmp_path / "dashboard.toml"
+    config.write_text('[[panel]]\ntype = "value"\nid = "x"\n')
+    argv = [str(config) if arg == "CONFIG" else arg for arg in mode]
+    done = subprocess.run(
+        [sys.executable, "-m", "sightglass", *argv, f"--port={port}"],
+        capture_output=True, text=True, timeout=30, cwd=tmp_path,
+    )  # fmt: skip
+    assert done.returncode == 1
+    assert done.stderr == "sightglass: error: --port must be from 0 to 65535\n"
+
+
+@pytest.mark.parametrize("port", [70000, -1])
+def test_a_dashboard_refuses_a_port_out_of_range(port):
+    from sightglass import WebDashboard
+
+    with pytest.raises(ValueError, match=f"port must be from 0 to 65535, not {port}"):
+        WebDashboard(port=port)

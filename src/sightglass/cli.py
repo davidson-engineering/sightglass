@@ -568,6 +568,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         filename="sightglass.log" if args.terminal else None,
     )
     try:
+        if not 0 <= args.port <= 65535:  # bind() would raise OverflowError
+            raise ValueError("--port must be from 0 to 65535")
         if args.demo == "launch":
             launch(args)
         elif args.demo == "plot":

@@ -145,6 +145,8 @@ class WebDashboard:
     ) -> None:
         if fps <= 0:
             raise ValueError("fps must be positive")
+        if not 0 <= port <= 65535:
+            raise ValueError(f"port must be from 0 to 65535, not {port}")
         if page and html:
             raise ValueError("give a page file or html, not both")
         self.html = html
