@@ -1,6 +1,7 @@
 """The sightglass command, run the way a user would."""
 
 import asyncio
+import contextlib
 import io
 import json
 import re
@@ -430,6 +431,19 @@ def test_pipe_survives_an_empty_id():
         assert values == {"a": "1", "b": "2"}
     finally:
         stop(process)
+
+
+@pytest.mark.parametrize(
+    ("path", "reason"),
+    [("nope.toml", "No such file or directory"), (".", "Is a directory")],
+)
+def test_a_config_file_that_cant_be_read_is_named(tmp_path, path, reason, capsys):
+    from sightglass.cli import main
+
+    with contextlib.chdir(tmp_path):
+        assert main(["--config", path, "--port", "0"]) == 1
+    error = capsys.readouterr().err
+    assert error == f"sightglass: error: can't read {path}: {reason}\n"
 
 
 @pytest.mark.parametrize("port", ["70000", "-1"])

@@ -86,9 +86,10 @@ def _rest(table: dict[str, Any], where: str, base: Path) -> Source:
             raise ValueError(f"{name} in {where} must be text")
     if "events" not in table and {"cursor", "line", "id"} & table.keys():
         raise ValueError(f"cursor, line and id in {where} go with events")
+    interval = number(table, "interval", 1.0, where) if "interval" in table else None
     try:
-        endpoint = _endpoint(table, where, accept, patterns)
-    except ValueError as error:
+        endpoint = _endpoint(table, interval, accept, patterns)
+    except ValueError as error:  # Endpoint's own checks don't know ``where``
         raise ValueError(f"{where}: {error}") from None
     return RestSource(
         endpoint,
@@ -99,7 +100,10 @@ def _rest(table: dict[str, Any], where: str, base: Path) -> Source:
 
 
 def _endpoint(
-    table: dict[str, Any], where: str, accept: list[int], patterns: dict[str, Any]
+    table: dict[str, Any],
+    interval: float | None,
+    accept: list[int],
+    patterns: dict[str, Any],
 ) -> Any:
     from .. import Endpoint
 
@@ -108,7 +112,7 @@ def _endpoint(
         prefix=str(table.get("prefix", "")),
         select=str(table.get("select", "")),
         key=str(table.get("key", "id")),
-        interval=number(table, "interval", 1.0, where) if "interval" in table else None,
+        interval=interval,
         accept=tuple(accept),
         include=patterns["include"],
         exclude=patterns["exclude"],

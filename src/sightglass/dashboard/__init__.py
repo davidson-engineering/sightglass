@@ -280,7 +280,10 @@ def load(path: str | Path) -> Dashboard:
     ``[[section]]`` tables with a ``title``, as ``[[section.panel]]``.
     """
     path = Path(path)
-    raw = path.read_bytes()
+    try:
+        raw = path.read_bytes()
+    except OSError as error:  # name the file: strerror alone does not
+        raise ValueError(f"can't read {path}: {error.strerror or error}") from None
     try:
         data = tomllib.loads(raw.decode("utf-8"))
     except UnicodeDecodeError:
