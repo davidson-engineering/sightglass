@@ -108,6 +108,92 @@ def test_client_needs_no_optional_dependencies():
     subprocess.run([sys.executable, "-c", script], check=True, timeout=20)
 
 
+def test_a_backlog_over_a_request_reaches_a_dashboard_that_comes_back(caplog):
+    """More than the dashboard takes in one request (1 MiB) piles up while
+    it is down; it all arrives once it starts, none of it refused."""
+    port = free_port()
+    client = Client(f"http://127.0.0.1:{port}", interval=0.01)
+    for i in range(6000):
+        client.set(f"log{i % 50}", f"line {i} " + "x" * 200)  # about 1.4 MB
+    client.set("last", "done")
+    assert not client.flush(timeout=0.3)
+    monitor = Monitor().start(outputs=[WebDashboard(port=port, announce=False)])
+    try:
+        assert client.flush(timeout=10)
+        wait_for(lambda: "last" in monitor)
+        assert monitor["last"].value == "done"
+        assert monitor["log49"].value.startswith("line 5999 ")
+        assert "rejected" not in caplog.text
+    finally:
+        client.close(timeout=0)
+        monitor.stop()
+
+
+class FakeDashboard:
+    """Stands in for client._post: records what arrives, in order."""
+
+    def __init__(self, refuse_over: int | None = None):
+        import threading
+
+        self.arrived: list[dict] = []
+        self.refuse_over = refuse_over
+        self.hold = threading.Event()
+        self.hold.set()
+        self.holding = threading.Event()
+
+    def __call__(self, url, payload, token, timeout):
+        import json
+
+        from sightglass.client import HTTPFailure
+
+        body = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+        if not self.hold.is_set():
+            self.holding.set()
+            self.hold.wait(5)
+        if self.refuse_over is not None and len(body) > self.refuse_over:
+            raise HTTPFailure(413, "Maximum request body size exceeded.")
+        self.arrived.extend(json.loads(body))
+
+
+def test_updates_queued_during_a_slow_post_are_lost_only_as_counted(
+    monkeypatch, caplog
+):
+    dashboard = FakeDashboard()
+    monkeypatch.setattr("sightglass.client._post", dashboard)
+    dashboard.hold.clear()  # the first post waits
+    client = Client("http://dashboard.invalid", max_pending=10, interval=0.01)
+    client.set("n", 0)
+    assert dashboard.holding.wait(5)
+    for n in range(1, 40):  # far past max_pending while that post is out
+        client.set("n", n)
+    dashboard.hold.set()
+    assert client.flush(timeout=5)
+    sent = [update["n"] for update in dashboard.arrived]
+    assert sent == sorted(set(sent))  # in order, none twice
+    assert sent[0] == 0 and sent[-1] == 39  # the oldest out, the newest kept
+    dropped = 40 - len(sent)
+    assert f"Dropped {dropped} update(s)" in caplog.text
+    client.close(timeout=0)
+
+
+def test_a_post_refused_as_too_large_is_split_not_dropped(monkeypatch, caplog):
+    dashboard = FakeDashboard(refuse_over=300)
+    monkeypatch.setattr("sightglass.client._post", dashboard)
+    client = Client("http://dashboard.invalid", interval=0.01)
+    client._condition.acquire()  # queue them all before the first post
+    try:
+        client._pending.extend({"n": n} for n in range(100))
+        client._pending.append({"huge": "x" * 400})  # too large even alone
+        client._pending.append({"n": 100})
+    finally:
+        client._condition.notify_all()
+        client._condition.release()
+    assert client.flush(timeout=5)
+    assert dashboard.arrived == [{"n": n} for n in range(101)]
+    assert "rejected 1 update" in caplog.text
+    client.close(timeout=0)
+
+
 @pytest.mark.parametrize("url", ["localhost:8080", "ftp://x", "http://", "htp://host"])
 def test_a_url_that_cant_work_is_refused_at_once(url):
     with pytest.raises(ValueError, match=f"not '{url}'"):
