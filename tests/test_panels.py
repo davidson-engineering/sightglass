@@ -356,3 +356,20 @@ id = "events"
         )
         with pytest.raises(ValueError, match=message):
             load(path)
+
+
+@pytest.mark.parametrize("pattern", ["CPU Temp", "cpu\ttemp", " cpu"])
+def test_a_trend_id_with_a_space_is_refused(tmp_path, pattern):
+    """data-plot separates ids with spaces: such an id would plot nothing."""
+    text = f'[[panel]]\ntitle = "CPU"\nids = ["cpu.*", {pattern!r}]\n'
+    with pytest.raises(ValueError) as error:
+        dashboard(tmp_path, text.replace("'", '"'))
+    assert str(error.value).endswith(
+        '[[panel]] 1 "CPU": ids can\'t contain spaces; data-plot separates ids '
+        f"with them, not {pattern!r}"
+    )
+    assert "\n" not in str(error.value)
+
+
+def test_a_trend_of_patterns_without_spaces_loads(tmp_path):
+    assert dashboard(tmp_path, '[[panel]]\nids = ["cpu.*"]').panels[0].ids == ("cpu.*",)
