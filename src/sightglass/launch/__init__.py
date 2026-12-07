@@ -137,11 +137,12 @@ def run(
 
     # Anything the feeders print would land on the terminal display: log it.
     log = "sightglass.log" if terminal else None
+    # "spawn" on every platform: Python 3.14 made "forkserver" the default on
+    # Linux, and it needs a Unix socket, which some sandboxes refuse.
+    context = multiprocessing.get_context("spawn")
     feeders = [
-        multiprocessing.Process(
-            target=_feed, args=(ground.run, (web.url, started), log)
-        ),
-        multiprocessing.Process(target=_feed, args=(weather.run, (web.url,), log)),
+        context.Process(target=_feed, args=(ground.run, (web.url, started), log)),
+        context.Process(target=_feed, args=(weather.run, (web.url,), log)),
     ]
     for feeder in feeders:
         feeder.daemon = True  # stopped with this program
