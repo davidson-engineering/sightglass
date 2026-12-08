@@ -9,3 +9,31 @@ triage:
 format: structured
 labels:
   kind: { bug: bug, feature: enhancement, docs: documentation, security: security }
+# How much of a change the Operator must review, read from its diff with no
+# model (agent-ops ADR-0017). r0 is prose that nothing runs and no agent obeys:
+# not all of docs/, since docs/screenshot.py is code.
+risk:
+  r0-paths:
+    - README.md
+    - CHANGELOG.md
+    - docs/config.md
+    - docs/extending.md
+    - docs/pages.md
+    - docs/performance.md
+    - docs/sources.md
+  # The most changed lines outside tests for r1.
+  r1-max-lines: 200
+# What runs CI or a release, decides what the package depends on and ships, or
+# instructs an agent: a guest branch that changes it parks, and the change is
+# built in one of the Operator's sessions (agent-ops ADR-0013). This file is
+# protected whether listed or not.
+protected-paths:
+  - .forgejo/
+  - .github/
+  - Makefile
+  - pyproject.toml
+  - uv.lock
+  - CLAUDE.md
+  - .claude/
+  # A guide the package ships to the AI agents that use sightglass.
+  - src/sightglass/GUIDE.md
