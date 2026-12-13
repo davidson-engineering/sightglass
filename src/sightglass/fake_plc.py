@@ -257,8 +257,7 @@ class _Server(AdsTestServer):
     """pyads' test server, with its connections made :class:`_Connection`."""
 
     def run(self) -> None:
-        self._run = True
-        self.server.listen(5)
+        self._run = True  # its socket already listens: FakePlcServer.start()
         while self._run:
             ready, _, _ = select.select([self.server], [], [], 0.1)
             if not ready:
@@ -284,6 +283,9 @@ class FakePlcServer:
 
     def start(self) -> None:
         self._server = _Server(handler=self.plc, logging=False)
+        # Listen before returning: a client that connects at once must not
+        # find the socket bound but not listening, which Linux refuses.
+        self._server.server.listen(5)
         self._server.start()
 
     @property

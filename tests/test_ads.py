@@ -396,6 +396,21 @@ def test_fake_plc_drops_a_client_that_resets_its_connection(fake_plc):
         time.sleep(0.01)
 
 
+def test_fake_plc_takes_a_connection_as_soon_as_it_starts():
+    """start() returns once the server listens: a client that connects at once
+    is accepted, not refused by a socket that is bound but not yet listening
+    (which failed test_fake_plc_drops_a_client_that_resets_its_connection on a
+    slow CI runner). Linux refuses such a connection at once; macOS holds it
+    until the socket listens, so the race shows only on Linux."""
+    for _ in range(50):
+        server = FakePlcServer(FakePlc())
+        server.start()
+        try:
+            socket.create_connection(("127.0.0.1", 48898)).close()
+        finally:
+            server.stop()
+
+
 @pytest.mark.parametrize(
     ("arguments", "message"),
     [
