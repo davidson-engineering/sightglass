@@ -9,6 +9,7 @@ described on the project's GitHub releases page.
 
 ### Changed
 
+- A `Monitor`'s `max_elements` and `history` are set when it is made; setting either after `start()`, `run()` or `serve()` raises `RuntimeError` naming it, and `Monitor(max_elements=...)` below 1 raises `ValueError` (a config file's `max_elements = 0.5` is refused too). `history=` also takes a `History`.
 - Pages are sent a `Sparkline`'s new points, not its whole list, each time it changes: for 1000 sparklines of 300 points, 56 KB a frame instead of 1.91 MB. Bindings and `monitor:update` still get the whole list, so pages need no change.
 
 ### Fixed

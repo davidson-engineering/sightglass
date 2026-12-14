@@ -142,7 +142,9 @@ class Monitor:
     sent, with its last minute: the dashboard's signals view. With
     ``history=seconds``, :attr:`history` keeps that long of every numeric
     one, in 50 ms slots, for value-vs-time plots (``GET /history``); it is
-    None otherwise. Set it before the monitor starts.
+    None otherwise (or pass a :class:`History`). :attr:`max_elements` and
+    :attr:`history` can be set until the monitor starts; after that, setting
+    either raises ``RuntimeError``.
     """
 
     def __init__(
@@ -150,11 +152,12 @@ class Monitor:
         *,
         strict: bool = False,
         max_elements: int = MAX_ELEMENTS,
-        history: float | None = None,
+        history: float | History | None = None,
     ) -> None:
+        self._started = False
         self.strict = strict
         self.max_elements = max_elements
-        self.history = None if history is None else History(history)
+        self.history = history
         self.layout: list[Element | Group] = []
         self.version = 0
         self.layout_version = 0
@@ -180,6 +183,34 @@ class Monitor:
         self._writers: list[Any] = []  # running sources that can write
         self._feeds: list[Any] = []  # running sources' polling figures
         self._writing: set[asyncio.Task[None]] = set()
+
+    @property
+    def max_elements(self) -> int:
+        """The most elements the monitor creates; ids past it are dropped."""
+        return self._max_elements
+
+    @max_elements.setter
+    def max_elements(self, value: int) -> None:
+        self._before_start("max_elements")
+        if value < 1:
+            raise ValueError("max_elements must be at least 1")
+        self._max_elements = value
+
+    @property
+    def history(self) -> History | None:
+        """Recent values of every numeric id, or None when not kept."""
+        return self._history
+
+    @history.setter
+    def history(self, value: float | History | None) -> None:
+        self._before_start("history")
+        if value is not None and not isinstance(value, History):
+            value = History(value)
+        self._history = value
+
+    def _before_start(self, name: str) -> None:
+        if self._started:
+            raise RuntimeError(f"{name} can't be set once the monitor has started")
 
     # -- building -----------------------------------------------------------
 
@@ -554,6 +585,7 @@ class Monitor:
         cancelled and its error is raised.
         """
         sources, outputs = list(sources), list(outputs)
+        self._started = True
         await self._start_outputs(outputs)
         await self._run(sources, outputs)
 
@@ -585,6 +617,7 @@ class Monitor:
         if self._thread is not None:
             raise RuntimeError("this monitor is already running")
         sources, outputs = list(sources), _default_outputs(outputs)
+        self._started = True
         self._outputs = outputs
         ready = threading.Event()
         failure: list[BaseException] = []

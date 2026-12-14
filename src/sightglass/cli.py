@@ -20,6 +20,7 @@ import re
 import sys
 from collections.abc import Sequence
 from importlib import resources
+from typing import Any
 
 from . import __version__
 from .decoders import (
@@ -240,22 +241,21 @@ def build(args: argparse.Namespace) -> tuple[Monitor, list[Source], list[Output]
     if args.config:
         return config_build(args)
     sources: list[Source] = []
-    if args.demo:
-        from . import demo
+    from . import demo
 
-        monitor = demo.build_monitor()
+    if args.demo:
         sources.append(demo.source())
-    else:
-        monitor = Monitor()
-    if args.max_elements < 1:
-        raise ValueError("--max-elements must be at least 1")
     if args.stale_after is not None and not (
         args.stale_after > 0 and math.isfinite(args.stale_after)
     ):
         raise ValueError("--stale-after must be a positive number of seconds")
-    monitor.max_elements = args.max_elements
+    settings: dict[str, Any] = {"max_elements": args.max_elements}
     if args.history is not None:
-        monitor.history = History(args.history)
+        settings["history"] = History(args.history)
+    try:
+        monitor = demo.build_monitor(**settings) if args.demo else Monitor(**settings)
+    except ValueError as error:
+        raise ValueError(str(error).replace("max_elements", "--max-elements")) from None
 
     given = next((f for f in ("csv", "json", "binary") if getattr(args, f)), None)
     if given and not (args.serial or args.zmq):

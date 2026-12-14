@@ -466,3 +466,9 @@ def test_a_dashboard_refuses_a_port_out_of_range(port):
 
     with pytest.raises(ValueError, match=f"port must be from 0 to 65535, not {port}"):
         WebDashboard(port=port)
+
+
+def test_history_and_max_elements_are_given_to_the_monitor_when_made():
+    monitor, _, _ = build(args("--max-elements", "7", "--history", "60"))
+    assert monitor.max_elements == 7
+    assert monitor.history is not None and monitor.history.seconds == 60
