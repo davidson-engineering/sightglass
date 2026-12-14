@@ -452,25 +452,37 @@ def _input_ended(stdin: StdinSource) -> None:
     )
 
 
+REST_FLAGS = {
+    "url": "--rest",
+    "interval": "--rest-interval",
+    "headers": "--rest-header",
+}
+
+
 def rest_source(args: argparse.Namespace) -> Source:
     from urllib.parse import urlsplit
 
     from . import Endpoint, RestSource
 
+    def refused(error: ValueError) -> ValueError:
+        """``error`` from a source's own checks, with the flag that set it."""
+        name = str(error).partition(":")[0]
+        return ValueError(f"{REST_FLAGS.get(name, '--rest')}: {error}")
+
     headers = {}
     for header in args.rest_header or []:
         name, sep, value = header.partition(":")
-        if not sep or not name.strip():
+        if not sep:
             raise ValueError(f"--rest-header wants 'NAME: VALUE', not {header!r}")
         headers[name.strip()] = value.strip()
-    endpoints = []
-    for url in args.rest:
-        parts = urlsplit(url)
-        if parts.scheme not in ("http", "https") or not parts.netloc:
-            raise ValueError(f"--rest wants an http:// or https:// URL, not {url!r}")
-        prefix = parts.path.rstrip("/").rpartition("/")[2]
-        endpoints.append(Endpoint(url, prefix=prefix))
-    return RestSource(*endpoints, interval=args.rest_interval, headers=headers)
+    try:
+        endpoints = [
+            Endpoint(url, prefix=urlsplit(url).path.rstrip("/").rpartition("/")[2])
+            for url in args.rest
+        ]
+        return RestSource(*endpoints, interval=args.rest_interval, headers=headers)
+    except ValueError as error:
+        raise refused(error) from None
 
 
 def ads_source(args: argparse.Namespace) -> Source:
