@@ -11,6 +11,7 @@ import os
 import threading
 from collections.abc import (
     AsyncIterator,
+    Awaitable,
     Callable,
     Iterable,
     Iterator,
@@ -19,7 +20,7 @@ from collections.abc import (
 )
 from dataclasses import dataclass, field
 from time import monotonic, perf_counter
-from typing import Any, Protocol, Self, TypeVar
+from typing import Any, Protocol, Self, TypeVar, runtime_checkable
 
 from .elements import JSON, Element, IndicatorLamp, TextElement
 from .formatting import Style
@@ -89,21 +90,59 @@ class Group:
     border: bool = True
 
 
+class SourceError(Exception):
+    """A source that couldn't produce values, the message saying why. Sources
+    raise it (or a subclass) for expected failures, which the command line
+    reports as one line."""
+
+
 class Source(Protocol):
     """Something that produces batches of updates, e.g. one per chunk read.
 
-    A source that can also write to its device defines ``claims(id) -> bool``,
-    true for the ids it reads, and ``async def write(update)``, which writes
-    ``{id: value}`` to the device or raises :class:`WriteError`. Values sent to
-    a claimed id with :meth:`Monitor.update`, :meth:`Monitor.set` or
-    ``POST /update`` then go to ``write()`` rather than to the display, which
-    keeps showing what the source reads back.
-
-    A source may also list ``elements``: how its ids look. The monitor adds
-    each one whose id isn't declared yet when it starts reading the source.
+    A source may also do any of what :class:`Declaring`, :class:`Polling`,
+    :class:`Listable` and :class:`Writable` name, just by having those
+    attributes: it inherits from nothing.
     """
 
     def updates(self) -> AsyncIterator[list[Update]]: ...
+
+
+@runtime_checkable
+class Declaring(Protocol):
+    """A source with ``elements``: how its ids look. The monitor adds each one
+    whose id isn't declared yet when it starts reading the source."""
+
+    elements: Sequence[Element]
+
+
+@runtime_checkable
+class Polling(Protocol):
+    """A source that polls, with ``feeds``: one feed for each poll schedule,
+    listed in the signals view with polls a second and poll times."""
+
+    feeds: Sequence[Any]
+
+
+@runtime_checkable
+class Listable(Protocol):
+    """A source with ``async def snapshot() -> {id: value}``, every id it makes
+    from one read, for ``--list``. Without it, the first batch is used."""
+
+    def snapshot(self) -> Awaitable[dict[str, object]]: ...
+
+
+@runtime_checkable
+class Writable(Protocol):
+    """A source that can also write to its device: ``claims(id) -> bool``, true
+    for the ids it reads, and ``async def write(update)``, which writes
+    ``{id: value}`` to the device or raises :class:`WriteError`. Values sent to
+    a claimed id with :meth:`Monitor.update`, :meth:`Monitor.set` or
+    ``POST /update`` then go to ``write()`` rather than to the display, which
+    keeps showing what the source reads back."""
+
+    def claims(self, id: str) -> bool: ...
+
+    def write(self, update: Update) -> Awaitable[None]: ...
 
 
 class Output(Protocol):
@@ -113,10 +152,26 @@ class Output(Protocol):
     fail, like binding a port. The monitor awaits it before anything runs, so
     such errors are raised straight away (and from :meth:`Monitor.start`).
     ``async def flush(monitor)`` is awaited before :meth:`Monitor.stop` shuts
-    down, to deliver the final values.
+    down, to deliver the final values. ``async def close()`` is awaited to
+    release what ``start`` set up, if a later output's ``start`` fails.
     """
 
     async def run(self, monitor: Monitor) -> None: ...
+
+
+@runtime_checkable
+class _Starting(Protocol):
+    def start(self, monitor: Monitor) -> Awaitable[None]: ...
+
+
+@runtime_checkable
+class _Flushing(Protocol):
+    def flush(self, monitor: Monitor) -> Awaitable[None]: ...
+
+
+@runtime_checkable
+class _Closing(Protocol):
+    def close(self) -> Awaitable[None]: ...
 
 
 class Monitor:
@@ -566,8 +621,9 @@ class Monitor:
     async def consume(self, source: Source) -> None:
         """Apply every batch ``source`` produces, until it ends or is cancelled."""
         self._bind()
-        self._declare(list(getattr(source, "elements", ())))
-        feeds = list(getattr(source, "feeds", ()))
+        if isinstance(source, Declaring):
+            self._declare(list(source.elements))
+        feeds = list(source.feeds) if isinstance(source, Polling) else []
         self._feeds.extend(feeds)
         try:
             async for batch in source.updates():
@@ -693,8 +749,8 @@ class Monitor:
 
     async def _flush_outputs(self) -> None:
         for output in self._outputs:
-            if (flush := getattr(output, "flush", None)) is not None:
-                await flush(self)
+            if isinstance(output, _Flushing):
+                await output.flush(self)
 
     def __enter__(self) -> Self:
         return self
@@ -707,22 +763,17 @@ class Monitor:
         started: list[Output] = []
         try:
             for output in outputs:
-                if (start := getattr(output, "start", None)) is not None:
-                    await start(self)
+                if isinstance(output, _Starting):
+                    await output.start(self)
                     started.append(output)
         except BaseException:
             for output in started:
-                if (close := getattr(output, "close", None)) is not None:
-                    await close()
+                if isinstance(output, _Closing):
+                    await output.close()
             raise
 
     async def _run(self, sources: list[Source], outputs: list[Output]) -> None:
-        self._writers = [
-            source
-            for source in sources
-            if callable(getattr(source, "claims", None))
-            and callable(getattr(source, "write", None))
-        ]
+        self._writers = [source for source in sources if isinstance(source, Writable)]
         try:
             async with asyncio.TaskGroup() as tasks:
                 for source in sources:

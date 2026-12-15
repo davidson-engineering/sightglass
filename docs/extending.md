@@ -12,16 +12,28 @@ Each part of sightglass is a small interface you can implement yourself:
   `decode_line(line) -> {id: value}`, raising `DecodeError` for bad input; or
   subclass `Decoder` for binary formats.
 - **Source:** any object with an async generator method `updates()` that
-  yields lists of `{id: value}` mappings. A source that can also write to its
-  device adds `claims(id)` (true for its ids) and `async def write(update)`,
-  raising `WriteError`; values sent to its ids then go to `write()` (see
-  `Source` in `monitor.py`). A list of elements in its `elements` attribute
-  says how its ids look: the monitor adds each one whose id the program
-  hasn't declared when it starts reading the source (`ProcessSource` does).
+  yields lists of `{id: value}` mappings. It may also do any of the following
+  by having the attributes; each is a `runtime_checkable` `typing.Protocol`
+  in `sightglass`, which the monitor checks with `isinstance`, so a source
+  inherits from nothing:
+  - `Declaring`: an `elements` list says how its ids look; the monitor adds
+    each one whose id the program hasn't declared when it starts reading the
+    source (`ProcessSource` does).
+  - `Polling`: a `feeds` list of the source's poll schedules, for the signals
+    view (polls a second and poll times); a dashboard file's audit of panel
+    ids waits for them.
+  - `Listable`: `async def snapshot()` returns `{id: value}` for every id the
+    source makes, from one read, for `--list`. Without it `--list` uses the
+    first batch from `updates()`.
+  - `Writable`: `claims(id)` (true for its ids) and `async def write(update)`,
+    raising `WriteError`; values sent to its ids then go to `write()`.
+  - `SourceError`: raise it (or a subclass) for a failure with a clear
+    message; `--list` shows it as one line instead of a traceback.
 - **Output:** any object with `async def run(monitor)`, and optionally
   `async def start(monitor)` for setup that can fail and
   `async def flush(monitor)` to deliver the last values before
-  `Monitor.stop()` shuts down. Use
+  `Monitor.stop()` shuts down, and `async def close()` to release what
+  `start` set up if a later output's `start` fails. Use
   `await monitor.wait_for_change(version)` and
   `monitor.changes_since(version)` to react to new data, and
   `monitor.ages()` for how long ago each element was updated.

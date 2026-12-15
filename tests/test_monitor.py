@@ -594,3 +594,66 @@ def test_max_elements_and_history_refuse_a_change_after_start(name, value):
 def test_max_elements_below_one_is_refused(value):
     with pytest.raises(ValueError, match="max_elements"):
         Monitor(max_elements=value)
+
+
+def test_a_plain_source_is_seen_as_each_protocol_it_has():
+    from sightglass import Declaring, Listable, Polling, Writable
+
+    class Bare:
+        async def updates(self):
+            yield [{"a": 1}]
+
+    class Full(Bare):
+        elements = (sightglass.TextElement("a"),)
+        feeds = ()
+
+        async def snapshot(self):
+            return {"a": 1}
+
+        def claims(self, id):
+            return id == "a"
+
+        async def write(self, update):
+            pass
+
+    for protocol in (Declaring, Polling, Listable, Writable):
+        assert not isinstance(Bare(), protocol)
+        assert isinstance(Full(), protocol)
+
+
+def test_the_monitor_uses_the_abilities_of_a_plain_source():
+    class Mine:
+        elements = (sightglass.Sparkline("wave"),)
+        feeds = ()
+
+        def __init__(self):
+            self.written = []
+
+        async def updates(self):
+            yield [{"wave": 1}]
+            await asyncio.sleep(30)
+
+        def claims(self, id):
+            return id == "set"
+
+        async def write(self, update):
+            self.written.append(dict(update))
+
+    async def go():
+        monitor = sightglass.Monitor()
+        source = Mine()
+        task = asyncio.create_task(monitor.consume(source))
+        await asyncio.sleep(0.05)
+        task.cancel()
+        assert isinstance(monitor["wave"], sightglass.Sparkline)
+        return monitor
+
+    asyncio.run(go())
+
+
+def test_source_error_is_exported_and_failed_is_one():
+    pytest.importorskip("aiohttp")
+    from sightglass.sources._poll import Failed
+
+    assert issubclass(Failed, sightglass.SourceError)
+    assert issubclass(sightglass.SourceError, Exception)
