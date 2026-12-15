@@ -460,3 +460,12 @@ def test_a_panel_error_names_its_section_and_title(tmp_path):
         load(write(tmp_path, text))
     expected = 'section "Service", panel 3 "Service 3" has unknown \'precison\''
     assert expected in str(error.value)
+
+
+def test_a_config_file_with_a_fractional_max_elements_is_refused(tmp_path):
+    from sightglass.dashboard import load
+
+    path = tmp_path / "d.toml"
+    path.write_text("max_elements = 0.5\n" + MINIMAL)
+    with pytest.raises(ValueError, match="max_elements"):
+        load(path).monitor()

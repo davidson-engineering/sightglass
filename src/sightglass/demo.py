@@ -23,9 +23,9 @@ from .sources.simulated import SimulatedSource
 AXES = ["X", "Y", "Z"]
 
 
-def build_monitor() -> Monitor:
+def build_monitor(**settings: Any) -> Monitor:
     tenths = TextFormat(precision=1)
-    monitor = Monitor()
+    monitor = Monitor(**settings)
     monitor.add_group(
         "job",
         [
