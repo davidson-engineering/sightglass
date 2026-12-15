@@ -7,6 +7,10 @@ described on the project's GitHub releases page.
 
 ## [Unreleased]
 
+### Added
+
+- `SourceError`, which a source raises for a failure it can explain (`--list` reports it as one line), and the protocols `Declaring` (`elements`), `Polling` (`feeds`), `Listable` (`snapshot`) and `Writable` (`claims` and `write`), naming what a source may also do. A source still inherits from nothing: having the methods is enough.
+
 ### Changed
 
 - A `Monitor`'s `max_elements` and `history` are set when it is made; setting either after `start()`, `run()` or `serve()` raises `RuntimeError` naming it, and `Monitor(max_elements=...)` below 1 raises `ValueError` (a config file's `max_elements = 0.5` is refused too). `history=` also takes a `History`.

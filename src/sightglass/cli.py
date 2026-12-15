@@ -36,9 +36,11 @@ from .monitor import (
     THEMES,
     TITLE,
     WRITES_ENV,
+    Listable,
     Monitor,
     Output,
     Source,
+    SourceError,
 )
 from .sources.stdin import StdinSource
 
@@ -550,9 +552,8 @@ def list_ids(sources: Sequence[Source], wait: float = 10.0) -> dict[str, object]
         )
 
     async def first(source: Source) -> dict[str, object]:
-        snapshot = getattr(source, "snapshot", None)
-        if snapshot is not None:
-            return await snapshot()
+        if isinstance(source, Listable):
+            return await source.snapshot()
         updates = source.updates()
         try:
             async with asyncio.timeout(wait):
@@ -575,7 +576,7 @@ def list_ids(sources: Sequence[Source], wait: float = 10.0) -> dict[str, object]
     try:
         return asyncio.run(every())
     except Exception as error:
-        if type(error).__name__ == "Failed":  # sources._poll, which needs aiohttp
+        if isinstance(error, SourceError):
             raise ValueError(str(error)) from None
         raise
 

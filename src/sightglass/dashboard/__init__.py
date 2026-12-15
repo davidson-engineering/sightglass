@@ -52,7 +52,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 from ..elements import Element
-from ..monitor import MAX_ELEMENTS, THEMES, TITLE, Monitor, Source
+from ..monitor import MAX_ELEMENTS, THEMES, TITLE, Monitor, Polling, Source
 from . import sources
 from ._config import number, only, tables
 from .page import render
@@ -173,10 +173,11 @@ class Dashboard:
         every source has answered; ``None`` unless every source polls (the
         others can deliver an id at any time, so nothing is known to be
         missing)."""
-        per_source = [getattr(source, "feeds", None) for source in self.sources]
-        if not per_source or not all(per_source):
+        if not self.sources or not all(
+            isinstance(source, Polling) and source.feeds for source in self.sources
+        ):
             return None
-        return Audit(self, [feed for feeds in per_source for feed in feeds])
+        return Audit(self, [feed for source in self.sources for feed in source.feeds])
 
     def web(
         self,

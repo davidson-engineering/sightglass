@@ -43,7 +43,20 @@ from .elements import (
 )
 from .formatting import Style, TextFormat
 from .logs import LogHandler
-from .monitor import Group, Monitor, Output, Source, Update, WriteError, start
+from .monitor import (
+    Declaring,
+    Group,
+    Listable,
+    Monitor,
+    Output,
+    Polling,
+    Source,
+    SourceError,
+    Update,
+    Writable,
+    WriteError,
+    start,
+)
 from .sources.process import ProcessSource
 from .sources.simulated import SimulatedSource
 from .sources.stdin import StdinSource
@@ -94,6 +107,7 @@ __all__ = [
     "Coordinate",
     "Counters",
     "CsvDecoder",
+    "Declaring",
     "DecodeError",
     "Decoder",
     "Element",
@@ -104,11 +118,13 @@ __all__ = [
     "JsonDecoder",
     "KeyValueDecoder",
     "LineDecoder",
+    "Listable",
     "LogHandler",
     "LogMonitor",
     "MachineState",
     "Monitor",
     "Output",
+    "Polling",
     "ProcessSource",
     "ProgressBar",
     "RangeBar",
@@ -116,6 +132,7 @@ __all__ = [
     "SerialSource",
     "SimulatedSource",
     "Source",
+    "SourceError",
     "Sparkline",
     "StdinSource",
     "Style",
@@ -125,6 +142,7 @@ __all__ = [
     "TextFormat",
     "Update",
     "WebDashboard",
+    "Writable",
     "WriteError",
     "ZmqSource",
     "find_serial_port",
