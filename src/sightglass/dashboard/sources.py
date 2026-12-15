@@ -115,26 +115,19 @@ def _decoder(table: dict[str, Any], where: str) -> Decoder:
     for key, wanted in (("fields", "csv"), ("names", "binary")):
         if key in table and kind != wanted:
             raise ValueError(f'{key} in {where} goes with decoder = "{wanted}"')
-    if kind == "csv":
-        fields = table.get("fields")
-        if (
-            not isinstance(fields, list)
-            or not fields
-            or not all(isinstance(f, str) for f in fields)
-        ):
-            raise ValueError(f"{where}: decoder csv needs fields, a list of ids")
-        return CsvDecoder(fields)
-    if kind == "binary":
-        names = table.get("names")
-        if (
-            not isinstance(names, dict)
-            or not names
-            or not all(k.isdigit() and isinstance(v, str) for k, v in names.items())
-        ):
-            raise ValueError(
-                f'{where}: decoder binary needs names, a table like {{ "1" = "X" }}'
-            )
-        return BinaryFrameDecoder({int(byte): name for byte, name in names.items()})
+    if kind == "csv" and "fields" not in table:
+        raise ValueError(f"{where}: decoder csv needs fields, a list of ids")
+    if kind == "binary" and "names" not in table:
+        raise ValueError(
+            f'{where}: decoder binary needs names, a table like {{ "1" = "X" }}'
+        )
+    try:  # these check their own options, and don't know ``where``
+        if kind == "csv":
+            return CsvDecoder(table["fields"])
+        if kind == "binary":
+            return BinaryFrameDecoder(table["names"])
+    except ValueError as error:
+        raise ValueError(f"{where}: {error}") from None
     return JsonDecoder() if kind == "json" else KeyValueDecoder()
 
 

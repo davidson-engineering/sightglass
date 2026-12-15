@@ -142,10 +142,16 @@ class CsvDecoder(LineDecoder):
         encoding: str = "utf-8",
     ) -> None:
         super().__init__(encoding)
-        self.fields = list(fields)
+        if isinstance(fields, str) or not all(isinstance(f, str) for f in fields):
+            raise ValueError("fields: wants a list of names")
+        self.fields = [field.strip() for field in fields]
+        if not self.fields:
+            raise ValueError("fields: needs at least one name")
         for number, field in enumerate(self.fields, 1):
-            if not field.strip():  # its values would go to the id ""
+            if not field:  # its values would go to the id ""
                 raise ValueError(f"field {number} has no name")
+        if not separator:
+            raise ValueError("separator: must not be empty")
         self.separator = separator
 
     def decode_line(self, line: str) -> dict[str, Any]:
@@ -223,6 +229,18 @@ def flatten(data: Mapping[str, Any], prefix: str = "") -> dict[str, Any]:
     return flat
 
 
+def _byte(key: object) -> int:
+    """A frame id from a number, or text such as ``" 1"`` (a flag or TOML key)."""
+    if isinstance(key, int) and not isinstance(key, bool):
+        return key
+    try:
+        if isinstance(key, str):
+            return int(key.strip())
+    except ValueError:
+        pass
+    raise ValueError(f"byte {key!r} is not a number, as BYTE=NAME wants")
+
+
 class BinaryFrameDecoder(Decoder):
     """The compact binary protocol used by microcontroller firmware::
 
@@ -248,12 +266,18 @@ class BinaryFrameDecoder(Decoder):
         self, names: Mapping[int, str] | None = None, scale: float = 1000
     ) -> None:
         super().__init__()
-        self.names = dict(names or {})
-        for byte, name in self.names.items():
+        if names is not None and not isinstance(names, Mapping):
+            raise ValueError("names: wants a table of byte = name, as BYTE=NAME")
+        self.names: dict[int, str] = {}
+        for key, name in (names or {}).items():
+            byte = _byte(key)
             if not 0 <= byte <= 255:  # a frame's id is one byte: never matched
                 raise ValueError(f"byte {byte} is not from 0 to 255")
-            if not name.strip():
+            if not isinstance(name, str) or not name.strip():
                 raise ValueError(f"byte {byte} has no name")
+            self.names[byte] = name.strip()
+        if not isinstance(scale, int | float) or isinstance(scale, bool) or not scale:
+            raise ValueError("scale: must be a number other than 0")
         self.scale = scale
         self._buffer = bytearray()
 
