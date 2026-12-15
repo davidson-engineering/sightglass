@@ -11,6 +11,7 @@ from dataclasses import KW_ONLY, dataclass
 from functools import cmp_to_key, lru_cache
 from string import Formatter
 from typing import Any
+from urllib.parse import urlsplit
 
 import aiohttp
 
@@ -28,6 +29,24 @@ from ._poll import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _positive(value: object) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool) and value > 0
+
+
+def _text(name: str, value: object) -> None:
+    if not isinstance(value, str):
+        raise ValueError(f"{name}: a {name} of {value!r} must be text")
+
+
+def _status(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _list(name: str, value: object, wanted: str, ok: Callable[[Any], bool]) -> None:
+    if not isinstance(value, list | tuple) or not all(ok(v) for v in value):
+        raise ValueError(f"{name}: {name} in {value!r} is not a list of {wanted}")
 
 
 @dataclass(frozen=True)
@@ -87,9 +106,27 @@ class Endpoint:
     id: str = ""
 
     def __post_init__(self) -> None:
+        if not isinstance(self.url, str) or not self.url:
+            raise ValueError("url: needs a URL")
+        parts = urlsplit(self.url)
+        if parts.scheme not in ("http", "https") or not parts.netloc:
+            raise ValueError("url: wants an http:// or https:// URL")
+        for name in ("prefix", "select", "key", "cursor", "line", "id"):
+            _text(name, getattr(self, name))
+        if self.events is not None:
+            _text("events", self.events)
+        if self.interval is not None and not _positive(self.interval):
+            raise ValueError("interval: must be a number above 0")
+        _list("accept", self.accept, "status codes", _status)
+        for name in ("include", "exclude", "rate"):
+            _list(
+                name, getattr(self, name), "id patterns", lambda v: isinstance(v, str)
+            )
+        for name in ("accept", "include", "exclude", "rate"):  # lists are tuples
+            object.__setattr__(self, name, tuple(getattr(self, name)))
         if self.events is None:
-            if self.line or self.id:
-                raise ValueError("line and id go with events")
+            if self.line or self.id or self.cursor != "id":
+                raise ValueError("cursor, line and id go with events")
             return
         if not (self.id or self.prefix):
             raise ValueError("events needs an id or a prefix to name the log")
@@ -137,17 +174,20 @@ class RestSource:
         timeout: float = 5.0,
     ) -> None:
         if not endpoints:
-            raise ValueError("RestSource needs at least one URL")
-        if interval <= 0:
-            raise ValueError("interval must be positive")
-        if timeout <= 0:
-            raise ValueError("timeout must be positive")
+            raise ValueError("endpoints: needs at least one URL")
+        if not _positive(interval):
+            raise ValueError("interval: must be a number above 0")
+        if not _positive(timeout):
+            raise ValueError("timeout: must be a number above 0")
+        headers = {} if headers is None else headers
+        if not isinstance(headers, Mapping) or not all(
+            isinstance(k, str) and k.strip() and isinstance(v, str)
+            for k, v in headers.items()
+        ):
+            raise ValueError("headers: must be names and values that are text")
         self.endpoints = [Endpoint(e) if isinstance(e, str) else e for e in endpoints]
-        for endpoint in self.endpoints:
-            if endpoint.interval is not None and endpoint.interval <= 0:
-                raise ValueError(f"interval of {endpoint.url} must be positive")
         self.interval = interval
-        self.headers = dict(headers or {})
+        self.headers = dict(headers)
         self.timeout = timeout
         self.feeds = [Feed(endpoint.url) for endpoint in self.endpoints]
         self.elements: list[Element] = [

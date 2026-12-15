@@ -10,23 +10,7 @@ from ..monitor import Source
 from ._config import expand, number, only
 
 SOURCE_KEYS = {
-    "rest": {
-        "url",
-        "prefix",
-        "select",
-        "key",
-        "interval",
-        "timeout",
-        "accept",
-        "include",
-        "exclude",
-        "rate",
-        "headers",
-        "events",
-        "cursor",
-        "line",
-        "id",
-    },
+    "rest": set(),  # Endpoint's fields, and RestSource's: see source_keys
     "ads": {"file", "target", "variables", "types", "ip", "interval", "timeout"},
     "zmq": {"endpoint", "pattern", "bind", "decoder", "fields", "names"},
     "serial": {"port", "baudrate", "decoder", "fields", "names"},
@@ -47,6 +31,20 @@ SOURCE_KEYS = {
     },
 }
 SOURCE_TYPES = tuple(SOURCE_KEYS)
+REST_OWN = {"headers", "timeout"}  # RestSource's, besides every Endpoint field
+
+
+def source_keys(kind: str) -> set[str]:
+    """The keys a ``[[source]]`` of this type takes."""
+    if kind == "rest":  # the dataclass's fields: a new one is a key at once
+        from dataclasses import fields
+
+        from ..sources.rest import Endpoint
+
+        return {f.name for f in fields(Endpoint)} | REST_OWN
+    return SOURCE_KEYS[kind]
+
+
 DECODERS = ("keyvalue", "json", "csv", "binary")
 
 
@@ -57,71 +55,32 @@ def build(table: dict[str, Any], index: int, base: Path) -> Source:
         raise ValueError(
             f"{where}: type must be {' or '.join(SOURCE_TYPES)}, not {kind!r}"
         )
-    only(table, SOURCE_KEYS[kind] | {"type"}, where)
+    only(table, source_keys(kind) | {"type"}, where)
     table = expand(table, where)
     return SOURCES[kind](table, where, base)
 
 
 def _rest(table: dict[str, Any], where: str, base: Path) -> Source:
-    if not isinstance(table.get("url"), str) or not table["url"]:
+    if "url" not in table:
         raise ValueError(f"{where} needs a url")
-    from .. import RestSource
+    from dataclasses import fields
 
-    accept = table.get("accept", [])
-    if not isinstance(accept, list) or not all(isinstance(s, int) for s in accept):
-        raise ValueError(f"accept in {where} must be a list of status codes")
-    patterns = {}
-    for name in ("include", "exclude", "rate"):
-        value = table.get(name, [])
-        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
-            raise ValueError(f"{name} in {where} must be a list of id patterns")
-        patterns[name] = tuple(value)
-    headers = table.get("headers", {})
-    if not isinstance(headers, dict) or not all(
-        isinstance(v, str) for v in headers.values()
-    ):
-        raise ValueError(f"headers in {where} must be a table of text")
-    for name in ("events", "cursor", "line", "id"):
-        if not isinstance(table.get(name, ""), str):
-            raise ValueError(f"{name} in {where} must be text")
-    if "events" not in table and {"cursor", "line", "id"} & table.keys():
-        raise ValueError(f"cursor, line and id in {where} go with events")
+    from .. import Endpoint, RestSource
+
     interval = number(table, "interval", 1.0, where) if "interval" in table else None
-    try:
-        endpoint = _endpoint(table, interval, accept, patterns)
-    except ValueError as error:  # Endpoint's own checks don't know ``where``
+    options = {f.name: table[f.name] for f in fields(Endpoint) if f.name in table}
+    if interval is not None:
+        options["interval"] = interval
+    try:  # these check their own options, and don't know ``where``
+        endpoint = Endpoint(**options)
+        return RestSource(
+            endpoint,
+            interval=interval or 1.0,
+            headers=table.get("headers", {}),
+            timeout=number(table, "timeout", 5.0, where),
+        )
+    except ValueError as error:
         raise ValueError(f"{where}: {error}") from None
-    return RestSource(
-        endpoint,
-        interval=endpoint.interval or 1.0,
-        headers=headers,
-        timeout=number(table, "timeout", 5.0, where),
-    )
-
-
-def _endpoint(
-    table: dict[str, Any],
-    interval: float | None,
-    accept: list[int],
-    patterns: dict[str, Any],
-) -> Any:
-    from .. import Endpoint
-
-    return Endpoint(
-        table["url"],
-        prefix=str(table.get("prefix", "")),
-        select=str(table.get("select", "")),
-        key=str(table.get("key", "id")),
-        interval=interval,
-        accept=tuple(accept),
-        include=patterns["include"],
-        exclude=patterns["exclude"],
-        rate=patterns["rate"],
-        events=table.get("events"),
-        cursor=table.get("cursor", "id"),
-        line=table.get("line", ""),
-        id=table.get("id", ""),
-    )
 
 
 def _ads(table: dict[str, Any], where: str, base: Path) -> Source:
