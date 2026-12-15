@@ -137,9 +137,11 @@ class Dashboard:
         them)."""
         from ..history import History
 
-        monitor = Monitor(max_elements=self.max_elements)
+        monitor = Monitor(
+            max_elements=self.max_elements,
+            history=History(self.history, only=self.plotted()),
+        )
         monitor.add(*self.elements())  # e.g. a number shown to fixed decimals
-        monitor.history = History(self.history, only=self.plotted())
         return monitor
 
     def unmatched(self, ids: list[str]) -> list[str]:

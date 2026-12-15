@@ -571,3 +571,26 @@ def test_table_with_an_unknown_cell_leaves_the_table_unchanged():
     m.update({"t": {"r": {"c": 1, "nope": 2}}})
     assert m.rejected == 1
     assert m["t"].values == {"r": {"c": ""}}
+
+
+def test_max_elements_and_history_can_be_set_until_the_monitor_starts():
+    monitor = Monitor()
+    monitor.max_elements = 3
+    monitor.history = 30
+    assert monitor.max_elements == 3
+    assert monitor.history is not None and monitor.history.seconds == 30
+
+
+@pytest.mark.parametrize("name, value", [("max_elements", 5), ("history", 30)])
+def test_max_elements_and_history_refuse_a_change_after_start(name, value):
+    with (
+        Monitor().start(outputs=[]) as monitor,
+        pytest.raises(RuntimeError, match=name),
+    ):
+        setattr(monitor, name, value)
+
+
+@pytest.mark.parametrize("value", [0, -1])
+def test_max_elements_below_one_is_refused(value):
+    with pytest.raises(ValueError, match="max_elements"):
+        Monitor(max_elements=value)
