@@ -14,21 +14,7 @@ SOURCE_KEYS = {
     "ads": {"file", "target", "variables", "types", "ip", "interval", "timeout"},
     "zmq": {"endpoint", "pattern", "bind", "decoder", "fields", "names"},
     "serial": {"port", "baudrate", "decoder", "fields", "names"},
-    "influxdb": {
-        "url",
-        "org",
-        "token",
-        "bucket",
-        "query",
-        "measurement",
-        "fields",
-        "tags",
-        "window",
-        "id_from",
-        "prefix",
-        "interval",
-        "timeout",
-    },
+    "influxdb": set(),  # InfluxSource's arguments: see source_keys
 }
 SOURCE_TYPES = tuple(SOURCE_KEYS)
 REST_OWN = {"headers", "timeout"}  # RestSource's, besides every Endpoint field
@@ -42,6 +28,12 @@ def source_keys(kind: str) -> set[str]:
         from ..sources.rest import Endpoint
 
         return {f.name for f in fields(Endpoint)} | REST_OWN
+    if kind == "influxdb":  # the constructor's arguments
+        from inspect import signature
+
+        from ..sources.influx import InfluxSource
+
+        return set(signature(InfluxSource).parameters)
     return SOURCE_KEYS[kind]
 
 
@@ -187,39 +179,13 @@ def _serial(table: dict[str, Any], where: str, base: Path) -> Source:
 def _influxdb(table: dict[str, Any], where: str, base: Path) -> Source:
     from .. import InfluxSource
 
-    for key in ("url", "org", "token", "bucket", "query", "measurement", "prefix"):
-        if not isinstance(table.get(key, ""), str):
-            raise ValueError(f"{key} in {where} must be text")
-    for key in ("url", "org", "token"):
-        if not table.get(key):
-            raise ValueError(f"{where} needs a {key}")
-    if bool(table.get("bucket")) == bool(table.get("query")):
-        raise ValueError(f"{where} needs a bucket or a query, and not both")
-    for key in ("fields", "id_from"):
-        value = table.get(key, [])
-        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
-            raise ValueError(f"{key} in {where} must be a list of names")
-    tags = table.get("tags", {})
-    if not isinstance(tags, dict) or not all(isinstance(v, str) for v in tags.values()):
-        raise ValueError(f"tags in {where} must be a table of text")
-    options: dict[str, Any] = {
-        key: table[key] for key in ("measurement", "prefix") if key in table
-    }
-    if table.get("id_from"):
-        options["id_from"] = table["id_from"]
-    return InfluxSource(
-        table["url"],
-        org=table["org"],
-        token=table["token"],
-        bucket=table.get("bucket", ""),
-        query=table.get("query", ""),
-        fields=table.get("fields", []),
-        tags=tags,
-        window=number(table, "window", 60.0, where),
-        interval=number(table, "interval", 1.0, where),
-        timeout=number(table, "timeout", 10.0, where),
-        **options,
-    )
+    options = {key: value for key, value in table.items() if key != "type"}
+    for key in ("url", "org", "token"):  # InfluxSource says which is missing
+        options.setdefault(key, "")
+    try:  # it checks its own options, and doesn't know ``where``
+        return InfluxSource(options.pop("url"), **options)
+    except ValueError as error:
+        raise ValueError(f"{where}: {error}") from None
 
 
 SOURCES = {
