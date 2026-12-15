@@ -18,7 +18,7 @@ CASES = [
     ),
     pytest.param(
         lambda: BinaryFrameDecoder({-1: "X"}),
-        ["--binary", "-1=X"],
+        ["--binary=-1=X"],
         'decoder = "binary"\nnames = { "-1" = "X" }',
         "byte -1 is not from 0 to 255",
         id="byte-negative",
@@ -70,7 +70,7 @@ def test_each_path_gives_the_decoders_message(make, argv, source, message, tmp_p
     with pytest.raises(ValueError) as cli:
         build(parser().parse_args(["--serial", "auto", *argv, "--port", "0"]))
     assert str(cli.value).endswith(f": {python.value}")
-    assert str(cli.value).startswith(argv[0])
+    assert str(cli.value).startswith(argv[0].partition("=")[0])
 
     path = tmp_path / "dashboard.toml"
     path.write_text(
