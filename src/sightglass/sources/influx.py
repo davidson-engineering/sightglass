@@ -64,14 +64,46 @@ class InfluxSource:
         interval: float = 1.0,
         timeout: float = 10.0,
     ) -> None:
-        if not url or not org or not token:
-            raise ValueError("InfluxSource needs a url, an org and a token")
+        for name, value in (
+            ("url", url),
+            ("org", org),
+            ("token", token),
+            ("bucket", bucket),
+            ("query", query),
+            ("measurement", measurement),
+            ("prefix", prefix),
+        ):
+            if not isinstance(value, str):
+                raise ValueError(f"{name}: must be text")
+        for name, value in (("url", url), ("org", org), ("token", token)):
+            if not value:
+                article = "an" if name == "org" else "a"
+                raise ValueError(f"{name}: needs {article} {name}")
         if bool(bucket) == bool(query):
-            raise ValueError("give a bucket, or a query, and not both")
-        if interval <= 0 or timeout <= 0 or window <= 0:
-            raise ValueError("interval, timeout and window must be positive")
+            raise ValueError(
+                "bucket: give a bucket, or a query (a bucket or a query, and not both)"
+            )
+        for name, value in (("fields", fields), ("id_from", id_from)):
+            if not isinstance(value, list | tuple) or not all(
+                isinstance(v, str) for v in value
+            ):
+                raise ValueError(f"{name}: must be a list of names")
+        if tags is not None and (
+            not isinstance(tags, Mapping)
+            or not all(isinstance(v, str) for v in tags.values())
+        ):
+            raise ValueError("tags: tags must be a table of text")
+        for name, value in (
+            ("interval", interval),
+            ("timeout", timeout),
+            ("window", window),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int | float):
+                raise ValueError(f"{name}: must be a number above 0")
+            if value <= 0:
+                raise ValueError(f"{name}: must be a number above 0")
         if not id_from:
-            raise ValueError("id_from needs at least one column")
+            raise ValueError("id_from: needs at least one column")
         self.url = url.rstrip("/")
         self.org = org
         self.token = token

@@ -14,6 +14,7 @@ described on the project's GitHub releases page.
 
 ### Fixed
 
+- An InfluxDB source's options are checked in `InfluxSource`, whatever they come from: each `ValueError` starts with the option's name (`bucket: give a bucket, or a query (...)`), for `url`, `org`, `token`, text, list and table options and `interval`, `timeout` and `window`. A config file adds `[[source]] N:` and takes every `InfluxSource` argument as a key.
 - A config file's REST `url` without `http://` or `https://` (`url = "localhost:8000"`), or an empty one, fails to load with one line naming the `[[source]]`, as `--rest` already refused it. `Endpoint` and `RestSource` raise `ValueError` for the same, and for an `accept`, `include`, `exclude`, `rate` or `headers` of the wrong kind, each message starting with the option's name (`url: wants an http:// or https:// URL`). A config file takes every `Endpoint` field as a key, and the command line adds the flag to the same messages.
 - An update with an empty id, or an id with an empty part between dots (`""`, `x.`, `.y`, `a..b`), no longer stops a dashboard fed through a pipe, or makes `POST /update` answer 500. The id is rejected and counted, as an id `strict` refuses is, and the rest of the update still applies.
 - A config file's `trend` panel with an id containing a space, such as `ids = ["CPU Temp"]`, fails to load with one line naming the panel. Before, it loaded and plotted nothing, because a page's `data-plot` separates ids with spaces.
