@@ -514,25 +514,19 @@ def split_names(text: str) -> list[str]:
 
 
 def decoder(args: argparse.Namespace) -> Decoder:
-    """How a --serial or --zmq device's messages become values."""
-    if args.csv:
-        try:
-            return CsvDecoder([name.strip() for name in args.csv.split(",")])
-        except ValueError as error:
-            raise ValueError(f"--csv {args.csv}: {error}") from None
-    if args.json:
-        return JsonDecoder()
-    if args.binary:
-        names = {}
-        for pair in args.binary.split(","):
-            byte, sep, name = pair.partition("=")
-            if not sep or not byte.strip().isdigit():
-                raise ValueError(f"--binary expects BYTE=NAME pairs, got {pair!r}")
-            names[int(byte)] = name.strip()
-        try:
-            return BinaryFrameDecoder(names)
-        except ValueError as error:
-            raise ValueError(f"--binary {args.binary}: {error}") from None
+    """How a --serial or --zmq device's messages become values; the decoders
+    check what the flags say."""
+    try:
+        if args.csv:
+            return CsvDecoder(args.csv.split(","))
+        if args.json:
+            return JsonDecoder()
+        if args.binary:
+            pairs = (pair.partition("=") for pair in args.binary.split(","))
+            return BinaryFrameDecoder({byte: name for byte, _, name in pairs})
+    except ValueError as error:
+        flag = "--csv" if args.csv else "--binary"
+        raise ValueError(f"{flag} {args.csv or args.binary}: {error}") from None
     return KeyValueDecoder()
 
 
