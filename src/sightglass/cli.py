@@ -485,27 +485,39 @@ def rest_source(args: argparse.Namespace) -> Source:
         raise refused(error) from None
 
 
+ADS_FLAGS = {"target": "--ads", "variables": "--vars", "allow_writes": "--allow-writes"}
+
+
 def ads_source(args: argparse.Namespace) -> Source:
     interface_file = args.ads.endswith(".toml")
     if interface_file and args.vars:
         raise ValueError("--vars goes with a PLC address; list them in the file")
+    # the token belongs to the web dashboard, not to AdsSource
     if interface_file and args.allow_writes and not args.token:
         raise ValueError(
             "--allow-writes needs --token, so only programs that have the token "
             "can write to the PLC"
         )
-    if not interface_file and args.allow_writes:
-        raise ValueError(
-            "--allow-writes needs an interface file marking the variables to write"
-        )
-    if not interface_file and not args.vars:
-        raise ValueError("--ads needs --vars naming what to show, e.g. --vars 'MAIN.*'")
 
     from . import AdsSource  # needs pyads
 
-    if interface_file:
-        return AdsSource.from_file(args.ads, allow_writes=args.allow_writes)
-    return AdsSource(args.ads, split_names(args.vars))
+    try:
+        if interface_file:
+            return AdsSource.from_file(args.ads, allow_writes=args.allow_writes)
+        return AdsSource(
+            args.ads, split_names(args.vars or ""), allow_writes=args.allow_writes
+        )
+    except ValueError as error:
+        name = str(error).partition(":")[0]
+        if not interface_file and name == "variables" and not args.vars:
+            raise ValueError(
+                "--ads needs --vars naming what to show, e.g. --vars 'MAIN.*'"
+            ) from None
+        if not interface_file and name == "allow_writes":
+            raise ValueError(
+                "--allow-writes needs an interface file marking the variables to write"
+            ) from None
+        raise ValueError(f"{ADS_FLAGS.get(name, '--ads')}: {error}") from None
 
 
 def split_names(text: str) -> list[str]:

@@ -117,18 +117,38 @@ class AdsSource:
         reconnect_delay: float | None = 2.0,
         timeout: float = 2.0,
     ) -> None:
-        if interval <= 0:
-            raise ValueError("interval must be positive")
+        for name, value in (("interval", interval), ("timeout", timeout)):
+            if isinstance(value, bool) or not isinstance(value, int | float):
+                raise ValueError(f"{name}: must be a number above 0")
+            if not value > 0:
+                raise ValueError(f"{name}: must be a number above 0")
         self.target = target
         self.net_id, self.host, self.port = _parse_target(target)
+        if ip is not None and not isinstance(ip, str):
+            raise ValueError("ip: must be text")
         self.ip = ip
-        self.variables = plc.parse_variables(variables)
+        if not isinstance(types, str):
+            raise ValueError("types: must be text")
+        if not variables or not isinstance(variables, Mapping | list | tuple):
+            raise ValueError(
+                "variables: the variables to read must be names "
+                '(["MAIN.*"]) or a table of types'
+            )
+        try:
+            self.variables = plc.parse_variables(variables)
+        except ValueError as error:
+            raise ValueError(f"variables: {error}") from None
         self.types = plc.Types(types)
         self._declared = plc.declared_types(self.variables, self.types)
         self.interval = interval
         self.reconnect_delay = reconnect_delay
         self.timeout = timeout
         self.allow_writes = allow_writes
+        if allow_writes and not self.writable:
+            raise ValueError(
+                "allow_writes: needs a variable marked write = true "
+                "(an interface file's [variables])"
+            )
         if allow_writes and not writes_permitted():
             raise PermissionError(writes_guard_message())
         self._writes: queue.Queue[_Write] = queue.Queue()
@@ -557,12 +577,14 @@ def _ads_message(error: pyads.ADSError) -> str:
 
 def _parse_target(target: str) -> tuple[str | None, str | None, int]:
     """(net id, host, port) from ``"5.12.34.56.1.1:851"`` or ``"plc.local"``."""
+    if not isinstance(target, str) or not target.strip():
+        raise ValueError("target: needs a target (the PLC's AMS net id or address)")
     address, colon, port = target.strip().rpartition(":")
     if not colon:
         address, port = target.strip(), str(DEFAULT_AMS_PORT)
     if not port.isdigit() or not address:
         raise ValueError(
-            f"expected an AMS net id or address, then :port, not {target!r}"
+            f"target: expected an AMS net id or address, then :port, not {target!r}"
         )
     parts = address.split(".")
     if len(parts) == 6 and all(part.isdigit() and int(part) < 256 for part in parts):
