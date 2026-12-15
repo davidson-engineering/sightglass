@@ -80,39 +80,28 @@ def _ads(table: dict[str, Any], where: str, base: Path) -> Source:
     ``target`` and ``variables`` say it here. Never writes to the PLC."""
     from .. import AdsSource
 
-    options: dict[str, Any] = {}
-    for key in ("interval", "timeout"):
-        if key in table:
-            options[key] = number(table, key, 1.0, where)
+    options = {key: table[key] for key in ("interval", "timeout") if key in table}
+    options.setdefault("interval", 1.0)
     if "file" in table:
         if not isinstance(table["file"], str):
             raise ValueError(f"file in {where} must be a path")
         if {"target", "variables", "types", "ip"} & table.keys():
             raise ValueError(f"{where}: with a file, the PLC is described in the file")
-        try:
+    else:
+        if isinstance(table.get("variables"), dict):
+            for name, given in table["variables"].items():
+                if isinstance(given, dict) and given.get("write") is True:
+                    raise ValueError(  # this loader's policy, not AdsSource's
+                        f"{where} never writes to the PLC; drop write = true "
+                        f"from {name}"
+                    )
+        options.update({k: table[k] for k in ("types", "ip") if k in table})
+    try:  # AdsSource checks its own options, and doesn't know ``where``
+        if "file" in table:
             return AdsSource.from_file(base / table["file"], **options)
-        except OSError as error:
-            raise ValueError(f"{where}: {error}") from None
-    target = table.get("target")
-    if not isinstance(target, str) or not target:
-        raise ValueError(f"{where} needs a target (the AMS net id) or a file")
-    variables = table.get("variables")
-    if not isinstance(variables, list | dict) or not variables:
-        raise ValueError(
-            f'variables in {where} must be names (["MAIN.*"]) or a table of types'
-        )
-    if isinstance(variables, dict):
-        for name, given in variables.items():
-            if isinstance(given, dict) and given.get("write") is True:
-                raise ValueError(
-                    f"{where} never writes to the PLC; drop write = true from {name}"
-                )
-    for key in ("types", "ip"):
-        if key in table:
-            if not isinstance(table[key], str):
-                raise ValueError(f"{key} in {where} must be text")
-            options[key] = table[key]
-    return AdsSource(target, variables, **options)
+        return AdsSource(table.get("target", ""), table.get("variables"), **options)
+    except ValueError as error:
+        raise ValueError(f"{where}: {error}") from None
 
 
 def _decoder(table: dict[str, Any], where: str) -> Decoder:
