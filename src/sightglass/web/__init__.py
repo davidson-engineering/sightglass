@@ -435,6 +435,11 @@ class WebDashboard:
                 await asyncio.sleep(1 / self.fps)
         except ConnectionError:
             pass
+        except Exception:
+            # Anything else would end this task and leave the page open and
+            # frozen: say why once, and close so it shows "disconnected".
+            logger.exception("page stream failed; closing it")
+            await ws.close()
 
     async def _send_signals(self, ws: web.WebSocketResponse, monitor: Monitor) -> None:
         """The signals view's feed: every signal with its last minute, then the
