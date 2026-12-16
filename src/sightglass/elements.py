@@ -605,6 +605,9 @@ def parse_bool(value: Any) -> bool:
     """Interpret device-style truthy values: 1/0, true/false, on/off, yes/no."""
     if isinstance(value, str):
         text = value.strip().lower()
+        number = as_number(text)
+        if number is not None:  # "0.0" is off, "2" is on, "nan" is blank: off
+            return math.isfinite(number) and number != 0
         if text in ("1", "true", "on", "yes"):
             return True
         if text in ("0", "false", "off", "no", ""):
