@@ -563,9 +563,12 @@ def parse_posted_updates(body: bytes) -> list[dict[str, Any]]:
             raise DecodeError("expected a JSON object or a list of objects")
         return [flatten(item) for item in items]
     decoder = KeyValueDecoder()
-    return [
-        decoder.decode_line(line.strip()) for line in text.splitlines() if line.strip()
-    ]
+    decoder.quiet = True  # a bad request is answered, not counted as noise
+    decoded = decoder.decode(text.encode())
+    if decoded.unread:
+        first = decoded.unread[0]
+        raise DecodeError(f"line {first.number}: {first.reason}: {first.data!r:.60}")
+    return list(decoded)
 
 
 def _write_status(error: WriteError) -> int:

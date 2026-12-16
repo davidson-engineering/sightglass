@@ -11,7 +11,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import aclosing
 from typing import Any, TextIO
 
-from ..decoders import DecodeError, JsonDecoder, LineDecoder, parse_pairs
+from ..decoders import Decoder, JsonOrPairsDecoder
 from ..monitor import Update
 from ._thread import Emit, thread_items
 
@@ -19,8 +19,8 @@ from ._thread import Emit, thread_items
 class StdinSource:
     """Reads lines from a stream (standard input by default).
 
-    By default a line is an update if it is a JSON object
-    (``{"progress": 5}``) or made up entirely of ``key=value`` pairs
+    By default (``JsonOrPairsDecoder``) a line is an update if it is a JSON
+    object (``{"progress": 5}``) or made up entirely of ``key=value`` pairs
     (``progress=5 status="loading data"``). Other lines are ordinary program
     output: with ``echo`` they are printed unchanged, so piping a program
     through the monitor doesn't hide its output.
@@ -33,13 +33,14 @@ class StdinSource:
     def __init__(
         self,
         *,
-        decoder: LineDecoder | None = None,
+        decoder: Decoder | None = None,
         echo: bool = True,
         stream: TextIO | None = None,
         output: TextIO | None = None,
         on_end: Callable[[], None] | None = None,
     ) -> None:
-        self.decoder = decoder
+        self.decoder = decoder or JsonOrPairsDecoder()
+        self.decoder.quiet = True  # unread lines are the program's output
         self.echo = echo
         self.stream = stream
         self.output = output
@@ -58,17 +59,10 @@ class StdinSource:
         text = line.strip()
         if not text:
             return None
-        if self.decoder is not None:
-            try:
-                return self.decoder.decode_line(text) or None
-            except DecodeError:
-                return None
-        if text.startswith("{"):
-            try:
-                return JsonDecoder().decode_line(text)
-            except DecodeError:
-                return None
-        return parse_pairs(text)
+        decoded = self.decoder.decode(
+            text.encode(getattr(self.decoder, "encoding", "utf-8"))
+        )
+        return decoded[0] if decoded and not decoded.unread else None
 
     def _read(self, emit: Emit, stop: threading.Event) -> None:
         stream = self.stream or sys.stdin

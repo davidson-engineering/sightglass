@@ -25,6 +25,7 @@ from .decoders import (
     DecodeError,
     Decoder,
     JsonDecoder,
+    JsonOrPairsDecoder,
     KeyValueDecoder,
     LineDecoder,
 )
@@ -116,6 +117,7 @@ __all__ = [
     "IndicatorLamp",
     "InfluxSource",
     "JsonDecoder",
+    "JsonOrPairsDecoder",
     "KeyValueDecoder",
     "LineDecoder",
     "Listable",

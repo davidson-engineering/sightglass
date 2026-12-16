@@ -9,8 +9,10 @@ Each part of sightglass is a small interface you can implement yourself:
   the last it was sent, so one changed in place looks unchanged.
   Override `update_field` to accept `"<id>.<field>"` updates.
 - **Wire format:** subclass `LineDecoder` and implement
-  `decode_line(line) -> {id: value}`, raising `DecodeError` for bad input; or
-  subclass `Decoder` for binary formats.
+  `_decode_line(line) -> {id: value}`, raising `DecodeError` for bad input; or
+  subclass `Decoder` and implement `_feed(data)` for binary formats. Callers
+  use `feed(bytes)` for a stream and `decode(bytes)` for one message; both
+  return the updates (a list) with the lines it couldn't read in `.unread`.
 - **Source:** any object with an async generator method `updates()` that
   yields lists of `{id: value}` mappings. It may also do any of the following
   by having the attributes; each is a `runtime_checkable` `typing.Protocol`

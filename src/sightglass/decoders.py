@@ -1,12 +1,15 @@
 """Decoders turn raw bytes from a source into updates (``{element_id: value}``).
 
-Stream sources (serial) call :meth:`Decoder.feed` with whatever bytes arrived;
-the decoder buffers partial messages between calls, and :meth:`Decoder.reset`
-on (re)connecting. Message sources (ZeroMQ) call :meth:`Decoder.decode` with
-one complete message.
+There are two ways in. Stream sources (serial) call :meth:`Decoder.feed` with
+whatever bytes arrived; the decoder buffers partial messages between calls, and
+:meth:`Decoder.reset` on (re)connecting. Message sources (ZeroMQ, stdin, ``POST
+/update``) call :meth:`Decoder.decode` with one complete message. Both return a
+:class:`Decoded`: the updates, a list, with the lines the decoder couldn't
+read in its ``unread``.
 
 To support a new wire format, subclass :class:`LineDecoder` (one message per
-text line) or :class:`Decoder` (anything else).
+text line, implementing ``_decode_line``) or :class:`Decoder` (anything else,
+implementing ``_feed``).
 """
 
 from __future__ import annotations
@@ -16,7 +19,7 @@ import logging
 import shlex
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, NamedTuple
 
 logger = logging.getLogger(__name__)
 
@@ -25,26 +28,71 @@ class DecodeError(ValueError):
     """Raised by a decoder for a message it cannot interpret."""
 
 
+class Unread(NamedTuple):
+    """A line (or run of bytes) a decoder couldn't read."""
+
+    number: int  # 1-based, within the chunk or message given
+    reason: str
+    data: bytes | str
+
+
+class Decoded(list[dict[str, Any]]):
+    """The updates a decoder read: a list of ``{id: value}``, with what it
+    couldn't read in ``unread``."""
+
+    def __init__(
+        self, updates: Sequence[dict[str, Any]] = (), unread: Sequence[Unread] = ()
+    ) -> None:
+        super().__init__(updates)
+        self.unread = list(unread)
+
+
 class Decoder(ABC):
+    """Turns bytes into updates: :meth:`feed` for a stream, :meth:`decode` for
+    one message.
+
+    Each line it can't read is counted and logged (rate-limited), unless
+    ``quiet`` is set by a caller for whom unread lines are not refusals (the
+    program's own output on stdin, a bad request); either way it is returned.
+    """
+
+    quiet = False
+
     def __init__(self) -> None:
         self.rejected = 0
         self._joined_mid_stream = False
+        self._unread: list[Unread] = []
 
     @abstractmethod
-    def feed(self, data: bytes) -> list[dict[str, Any]]:
+    def _feed(self, data: bytes) -> list[dict[str, Any]]:
         """Consume the next chunk of a byte stream.
 
         Returns the updates completed by this chunk; incomplete trailing data is
-        kept for the next call.
+        kept for the next call. Calls ``_reject`` for what it can't read.
         """
 
-    def decode(self, message: bytes) -> list[dict[str, Any]]:
-        """Decode one complete message (not part of a stream)."""
+    def _decode(self, message: bytes) -> list[dict[str, Any]]:
         self.clear()
         try:
-            return self.feed(message)
+            return self._feed(message)
         finally:
             self.clear()
+
+    def feed(self, data: bytes) -> Decoded:
+        """Consume the next chunk of a byte stream.
+
+        Returns the updates completed by this chunk, and in ``unread`` what it
+        couldn't read; incomplete trailing data is kept for the next call.
+        """
+        self._unread = []
+        updates = self._feed(data)
+        return Decoded(updates, self._unread)
+
+    def decode(self, message: bytes) -> Decoded:
+        """Decode one complete message (not part of a stream)."""
+        self._unread = []
+        updates = self._decode(message)
+        return Decoded(updates, self._unread)
 
     def reset(self) -> None:
         """Start over, e.g. after (re)connecting: discard buffered partial data.
@@ -58,7 +106,10 @@ class Decoder(ABC):
     def clear(self) -> None:  # noqa: B027 - optional hook for decoders that buffer
         """Discard buffered partial data."""
 
-    def _reject(self, reason: str, data: bytes | str) -> None:
+    def _reject(self, reason: str, data: bytes | str, number: int = 1) -> None:
+        self._unread.append(Unread(number, reason, data))
+        if self.quiet:
+            return
         if self._joined_mid_stream:
             self._joined_mid_stream = False
             logger.debug(
@@ -90,19 +141,19 @@ class LineDecoder(Decoder):
         self._buffer = bytearray()
 
     @abstractmethod
-    def decode_line(self, line: str) -> dict[str, Any]:
+    def _decode_line(self, line: str) -> dict[str, Any]:
         """Decode one line (without its line ending). Raise DecodeError if invalid."""
 
-    def feed(self, data: bytes) -> list[dict[str, Any]]:
+    def _feed(self, data: bytes) -> list[dict[str, Any]]:
         self._buffer += data
         *lines, rest = self._buffer.split(b"\n")
         if len(rest) > self.max_line_length:
-            self._reject("line too long", bytes(rest[:60]))
+            self._reject("line too long", bytes(rest[:60]), len(lines) + 1)
             rest = bytearray()
         self._buffer = rest
         return self._decode_lines(lines)
 
-    def decode(self, message: bytes) -> list[dict[str, Any]]:
+    def _decode(self, message: bytes) -> list[dict[str, Any]]:
         return self._decode_lines(message.split(b"\n"))
 
     def clear(self) -> None:
@@ -112,14 +163,14 @@ class LineDecoder(Decoder):
         self, lines: list[bytes] | list[bytearray]
     ) -> list[dict[str, Any]]:
         updates = []
-        for raw in lines:
+        for number, raw in enumerate(lines, 1):
             line = raw.decode(self.encoding, errors="replace").strip()
             if not line:
                 continue
             try:
-                update = self.decode_line(line)
+                update = self._decode_line(line)
             except DecodeError as error:
-                self._reject(str(error), line)
+                self._reject(str(error), line, number)
                 continue
             self._joined_mid_stream = False
             if update:
@@ -154,7 +205,7 @@ class CsvDecoder(LineDecoder):
             raise ValueError("separator: must not be empty")
         self.separator = separator
 
-    def decode_line(self, line: str) -> dict[str, Any]:
+    def _decode_line(self, line: str) -> dict[str, Any]:
         values = line.split(self.separator)
         if len(values) != len(self.fields):
             raise DecodeError(f"expected {len(self.fields)} fields, got {len(values)}")
@@ -174,7 +225,7 @@ class KeyValueDecoder(LineDecoder):
       ``"progress=5 rate=18.6 status=\"two words\""``.
     """
 
-    def decode_line(self, line: str) -> dict[str, Any]:
+    def _decode_line(self, line: str) -> dict[str, Any]:
         if pairs := parse_pairs(line):
             return pairs
         key, _, value = line.partition(" ")
@@ -207,7 +258,7 @@ class JsonDecoder(LineDecoder):
     """One JSON object per line. Nested objects address groups and fields:
     ``{"X": {"velocity": 1.5}}`` updates ``"X.velocity"``."""
 
-    def decode_line(self, line: str) -> dict[str, Any]:
+    def _decode_line(self, line: str) -> dict[str, Any]:
         try:
             data = json.loads(line)
         except json.JSONDecodeError as error:
@@ -215,6 +266,19 @@ class JsonDecoder(LineDecoder):
         if not isinstance(data, dict):
             raise DecodeError("expected a JSON object")
         return flatten(data)
+
+
+class JsonOrPairsDecoder(LineDecoder):
+    """A line is a JSON object (``{"progress": 5}``) or made up entirely of
+    ``key=value`` pairs (``progress=5 status="loading data"``); what stdin
+    reads when no other decoder is given."""
+
+    def _decode_line(self, line: str) -> dict[str, Any]:
+        if line.startswith("{"):
+            return JsonDecoder()._decode_line(line)
+        if pairs := parse_pairs(line):
+            return pairs
+        raise DecodeError("expected a JSON object or key=value pairs")
 
 
 def flatten(data: Mapping[str, Any], prefix: str = "") -> dict[str, Any]:
@@ -284,7 +348,7 @@ class BinaryFrameDecoder(Decoder):
     def clear(self) -> None:
         self._buffer.clear()
 
-    def feed(self, data: bytes) -> list[dict[str, Any]]:
+    def _feed(self, data: bytes) -> list[dict[str, Any]]:
         buffer = self._buffer
         buffer += data
         updates = []
