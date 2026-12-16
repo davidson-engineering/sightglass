@@ -1375,3 +1375,14 @@ async def test_generic_page_stops_drawing_trends_past_a_thousand_values(page, se
     await expect(page.locator(".note")).to_contain_text("1001 values")
     await page.wait_for_timeout(1500)
     await expect(page.locator("[data-trend]")).to_have_count(0)
+
+
+async def test_state_binding_reads_numeric_text_by_value(page, serve):
+    monitor = Monitor()
+    body = '<i id="pump" data-bind="pump" data-mode="state"></i>'
+    await page.goto(serve(body, monitor))
+    lamp = page.locator("#pump")
+    cases = [("0.0", "off"), ("2", "on"), (" -0 ", "off"), ("running", "on")]
+    for value, state in [*cases, ("0.00", "off"), ("nan", "off")]:
+        monitor.set("pump", value)
+        await expect(lamp).to_have_attribute("data-state", state)

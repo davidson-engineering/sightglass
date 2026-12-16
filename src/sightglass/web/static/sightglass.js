@@ -161,8 +161,15 @@
 
   // Text sources (curl, serial, pipes) send "off" / "0": those are off too.
   const OFF = new Set(["", "0", "false", "off", "no"]);
-  const isOn = (value) =>
-    typeof value === "string" ? !OFF.has(value.trim().toLowerCase()) : Boolean(value);
+  const NUMBER = /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i;
+  const NON_FINITE = /^[+-]?(nan|inf|infinity)$/i;
+  const isOn = (value) => {
+    if (typeof value === "number") return Number.isFinite(value) && value !== 0;
+    if (typeof value !== "string") return Boolean(value);
+    const text = value.trim().toLowerCase();
+    if (NUMBER.test(text)) return Number(text) !== 0;
+    return !OFF.has(text) && !NON_FINITE.test(text);
+  };
 
   // The same rule as LogMonitor's in Python (elements.LEVEL).
   const LEVEL =
