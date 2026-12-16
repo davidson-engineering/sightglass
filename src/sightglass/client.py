@@ -27,7 +27,7 @@ import threading
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any, Self
 
 logger = logging.getLogger(__name__)
@@ -36,6 +36,83 @@ DEFAULT_URL = "http://127.0.0.1:8080"
 # The most one request sends: a dashboard takes up to 1 MiB. A backlog piled
 # up while it was down goes in several, oldest first.
 MAX_BODY = 512 * 1024
+
+
+class _Queue:
+    """What a :class:`Client` has to send, with no thread and no I/O.
+
+    The client's thread asks for the next post, then says how it went. Callers
+    serialise their calls (the client does it with its lock).
+    """
+
+    def __init__(self, max_pending: int, max_body: int = MAX_BODY) -> None:
+        self.max_pending = max_pending
+        self.pending: list[dict[str, Any]] = []
+        self.dropped = 0  # dropped since the last report
+        self.failures = 0  # failed posts in this outage
+        self._warned = False  # warned about dropping in this outage
+        self._sending = 0  # the first updates in pending: a post in flight
+        self._max_body = max_body  # halved by each 413: a smaller limit
+
+    def add(self, updates: Iterable[Mapping[str, Any]]) -> tuple[int, bool]:
+        """Queue updates. Returns how many of the oldest were dropped past
+        ``max_pending``, and whether this is the first drop of the outage."""
+        self.pending.extend(dict(update) for update in updates)
+        overflow = len(self.pending) - self.max_pending
+        if overflow <= 0:
+            return 0, False
+        # The oldest not being sent: removing ones in flight would make the
+        # send remove as many unsent ones when it finishes.
+        del self.pending[self._sending : self._sending + overflow]
+        self.dropped += overflow
+        first = not self._warned
+        self._warned = True
+        return overflow, first
+
+    def next_post(self) -> tuple[bytes, int] | None:
+        """The body of the next post and how many updates it holds, or None
+        when there is nothing to send."""
+        if not self.pending:
+            return None
+        body, count = _encode(self.pending, self._max_body)
+        self._sending = count
+        return body, count
+
+    @property
+    def backlog(self) -> bool:
+        """More is queued than the post in flight holds."""
+        return len(self.pending) > self._sending
+
+    def sent(self) -> tuple[bool, int]:
+        """The post was taken (or refused for good, which comes to the same:
+        its updates are not kept). Returns whether it ends an outage, and how
+        many updates were dropped since the last report."""
+        recovered = self.failures > 0
+        dropped = self.dropped
+        self.dropped = 0
+        self._warned = False
+        self.failures = 0
+        del self.pending[: self._sending]
+        self._sending = 0
+        return recovered, dropped
+
+    def too_large(self) -> bool:
+        """The dashboard refused the post as too large. True if the next one
+        will be smaller; False if it was one update, which can only be
+        treated as refused."""
+        if self._sending <= 1:
+            return False
+        body, _count = _encode(self.pending[: self._sending], None)
+        self._max_body = max(len(body) // 2, 1)
+        self._sending = 0
+        return True
+
+    def failed(self) -> tuple[bool, float]:
+        """The post didn't get through. Returns whether it is the first of
+        the outage, and how long to wait before the next try."""
+        self.failures += 1
+        self._sending = 0
+        return self.failures == 1, min(0.1 * 2**self.failures, 2.0)
 
 
 class Client:
@@ -66,19 +143,19 @@ class Client:
         self.interval = interval
         self.max_pending = max_pending
         self.exit_timeout = exit_timeout
-        self._pending: list[dict[str, Any]] = []
+        self._queue = _Queue(max_pending)
         self._condition = threading.Condition()
         self._flushing = False
         self._closing = False
-        self._dropped = 0  # dropped since the last report
-        self._warned = False  # warned about dropping in this outage
-        self._sending = 0  # the first updates in _pending: a post in flight
-        self._max_body = MAX_BODY  # halved by each 413: a smaller limit
         self._thread = threading.Thread(
             target=self._send_forever, name="sightglass client", daemon=True
         )
         self._thread.start()
         atexit.register(self.close)
+
+    @property
+    def _pending(self) -> list[dict[str, Any]]:
+        return self._queue.pending
 
     def set(self, id: str, value: Any) -> None:
         """Queue a new value for one element."""
@@ -89,21 +166,14 @@ class Client:
         with self._condition:
             if self._closing:
                 raise RuntimeError("this client is closed")
-            self._pending.extend(dict(update) for update in updates)
-            overflow = len(self._pending) - self.max_pending
-            if overflow > 0:
-                # The oldest not being sent: removing ones in flight would
-                # make the send remove as many unsent ones when it finishes.
-                del self._pending[self._sending : self._sending + overflow]
-                if not self._warned:
-                    self._warned = True
-                    logger.warning(
-                        "Dashboard at %s unreachable; dropping the oldest updates "
-                        "beyond %d",
-                        self.url,
-                        self.max_pending,
-                    )
-                self._dropped += overflow
+            _dropped, first = self._queue.add(updates)
+            if first:
+                logger.warning(
+                    "Dashboard at %s unreachable; dropping the oldest updates "
+                    "beyond %d",
+                    self.url,
+                    self.max_pending,
+                )
             self._condition.notify_all()
 
     def flush(self, timeout: float = 2.0) -> bool:
@@ -113,7 +183,9 @@ class Client:
             self._flushing = True
             self._condition.notify_all()
             try:
-                return self._condition.wait_for(lambda: not self._pending, timeout)
+                return self._condition.wait_for(
+                    lambda: not self._queue.pending, timeout
+                )
             finally:
                 self._flushing = False
 
@@ -124,13 +196,13 @@ class Client:
             return
         self.flush(self.exit_timeout if timeout is None else timeout)
         with self._condition:
-            if self._pending or self._dropped:
+            if self._queue.pending or self._queue.dropped:
                 logger.warning(
                     "Closing with %d update(s) unsent to the dashboard at %s"
                     " and %d dropped",
-                    len(self._pending),
+                    len(self._queue.pending),
                     self.url,
-                    self._dropped,
+                    self._queue.dropped,
                 )
             self._closing = True
             self._condition.notify_all()
@@ -144,27 +216,22 @@ class Client:
         self.close()
 
     def _send_forever(self) -> None:
-        failures = 0
+        queue = self._queue
         while True:
             with self._condition:
-                self._condition.wait_for(lambda: self._pending or self._closing)
+                self._condition.wait_for(lambda: queue.pending or self._closing)
                 if self._closing:
                     return
-                queued = list(self._pending)
-                self._sending = len(queued)  # until we know how many go
-            body, count = _encode(queued, self._max_body)  # off the lock
-            backlog = count < len(queued)  # more than one post holds
-            with self._condition:
-                self._sending = count
+                post = queue.next_post()
+            assert post is not None
+            body, count = post
             try:
                 _post(self.url, body, self.token, timeout=5)
             except (OSError, ValueError) as error:
-                if _too_large(error) and count > 1:
-                    # The dashboard takes less than we sent: send less.
-                    self._max_body = max(len(body) // 2, 1)
+                if _too_large(error):
                     with self._condition:
-                        self._sending = 0
-                    continue
+                        if queue.too_large():
+                            continue  # the dashboard takes less: send less
                 if _refused(error):
                     # The dashboard rejected these (bad token or data): retrying
                     # won't help, so report and drop them instead of blocking.
@@ -175,33 +242,28 @@ class Client:
                         _reason(error),
                     )
                 else:
-                    failures += 1
-                    if failures == 1:
-                        logger.warning(
-                            "Can't reach the dashboard at %s (%s); will keep retrying",
-                            self.url,
-                            _reason(error),
-                        )
                     with self._condition:  # back off, but wake up to close
-                        self._sending = 0
-                        self._condition.wait_for(
-                            lambda: self._closing, min(0.1 * 2**failures, 2.0)
-                        )
+                        first, delay = queue.failed()
+                        if first:
+                            logger.warning(
+                                "Can't reach the dashboard at %s (%s); "
+                                "will keep retrying",
+                                self.url,
+                                _reason(error),
+                            )
+                        self._condition.wait_for(lambda: self._closing, delay)
                     continue
             with self._condition:
-                if failures:
+                backlog = queue.backlog
+                recovered, dropped = queue.sent()
+                if recovered:
                     logger.info("Reached the dashboard at %s", self.url)
-                if self._dropped:
+                if dropped:
                     logger.warning(
                         "Dropped %d update(s) for the dashboard at %s",
-                        self._dropped,
+                        dropped,
                         self.url,
                     )
-                self._dropped = 0
-                self._warned = False
-                failures = 0
-                del self._pending[:count]
-                self._sending = 0
                 self._condition.notify_all()
                 if backlog:
                     continue  # send the rest of it now
