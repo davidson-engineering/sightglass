@@ -69,6 +69,17 @@ class Element:
         """The value as sent to the web dashboard."""
         raise NotImplementedError
 
+    def mark(self) -> Any:
+        """What a page holds of this element now, for a later :meth:`delta`.
+        Opaque to the caller; equal marks mean nothing changed."""
+        return self.to_json()
+
+    def delta(self, mark: Any) -> tuple[JSON, Any]:
+        """What to send a page that holds the element as of ``mark``, and the
+        new mark. The default is the whole :meth:`to_json`; an element that can
+        send less overrides this and :meth:`mark` (see :class:`Sparkline`)."""
+        return self.to_json(), self.mark()
+
     def render(self, width: int) -> str:
         """The value as drawn in the terminal, at most ``width`` columns wide."""
         raise NotImplementedError
@@ -363,11 +374,11 @@ class Sparkline(Element):
     def to_json(self) -> JSON:
         return {"text": self.text, "values": list(self.history)}
 
-    def mark(self) -> tuple[int, int]:
-        """Where the points are now, for a later :meth:`delta`."""
-        return self._added, self._changes
+    def mark(self) -> tuple[int, int, str]:
+        """Where the points are now (and the text), for a later :meth:`delta`."""
+        return self._added, self._changes, self.text
 
-    def delta(self, mark: tuple[int, int]) -> tuple[JSON, tuple[int, int]]:
+    def delta(self, mark: tuple[int, int, str]) -> tuple[JSON, tuple[int, int, str]]:
         """What changed since ``mark``, and the new mark.
 
         A page holding ``to_json()["values"]`` as of ``mark`` drops its last
@@ -375,7 +386,7 @@ class Sparkline(Element):
         then it holds ``to_json()["values"]`` as of now. One new point costs
         one number, not the whole list.
         """
-        added, changes = mark
+        added, changes, _ = mark
         new = self._added - added
         if changes == self._changes:
             values: list[int | float] = []

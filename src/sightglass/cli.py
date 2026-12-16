@@ -36,9 +36,11 @@ from .monitor import (
     THEMES,
     TITLE,
     WRITES_ENV,
+    Listable,
     Monitor,
     Output,
     Source,
+    SourceError,
 )
 from .sources.stdin import StdinSource
 
@@ -485,27 +487,39 @@ def rest_source(args: argparse.Namespace) -> Source:
         raise refused(error) from None
 
 
+ADS_FLAGS = {"target": "--ads", "variables": "--vars", "allow_writes": "--allow-writes"}
+
+
 def ads_source(args: argparse.Namespace) -> Source:
     interface_file = args.ads.endswith(".toml")
     if interface_file and args.vars:
         raise ValueError("--vars goes with a PLC address; list them in the file")
+    # the token belongs to the web dashboard, not to AdsSource
     if interface_file and args.allow_writes and not args.token:
         raise ValueError(
             "--allow-writes needs --token, so only programs that have the token "
             "can write to the PLC"
         )
-    if not interface_file and args.allow_writes:
-        raise ValueError(
-            "--allow-writes needs an interface file marking the variables to write"
-        )
-    if not interface_file and not args.vars:
-        raise ValueError("--ads needs --vars naming what to show, e.g. --vars 'MAIN.*'")
 
     from . import AdsSource  # needs pyads
 
-    if interface_file:
-        return AdsSource.from_file(args.ads, allow_writes=args.allow_writes)
-    return AdsSource(args.ads, split_names(args.vars))
+    try:
+        if interface_file:
+            return AdsSource.from_file(args.ads, allow_writes=args.allow_writes)
+        return AdsSource(
+            args.ads, split_names(args.vars or ""), allow_writes=args.allow_writes
+        )
+    except ValueError as error:
+        name = str(error).partition(":")[0]
+        if not interface_file and name == "variables" and not args.vars:
+            raise ValueError(
+                "--ads needs --vars naming what to show, e.g. --vars 'MAIN.*'"
+            ) from None
+        if not interface_file and name == "allow_writes":
+            raise ValueError(
+                "--allow-writes needs an interface file marking the variables to write"
+            ) from None
+        raise ValueError(f"{ADS_FLAGS.get(name, '--ads')}: {error}") from None
 
 
 def split_names(text: str) -> list[str]:
@@ -514,25 +528,19 @@ def split_names(text: str) -> list[str]:
 
 
 def decoder(args: argparse.Namespace) -> Decoder:
-    """How a --serial or --zmq device's messages become values."""
-    if args.csv:
-        try:
-            return CsvDecoder([name.strip() for name in args.csv.split(",")])
-        except ValueError as error:
-            raise ValueError(f"--csv {args.csv}: {error}") from None
-    if args.json:
-        return JsonDecoder()
-    if args.binary:
-        names = {}
-        for pair in args.binary.split(","):
-            byte, sep, name = pair.partition("=")
-            if not sep or not byte.strip().isdigit():
-                raise ValueError(f"--binary expects BYTE=NAME pairs, got {pair!r}")
-            names[int(byte)] = name.strip()
-        try:
-            return BinaryFrameDecoder(names)
-        except ValueError as error:
-            raise ValueError(f"--binary {args.binary}: {error}") from None
+    """How a --serial or --zmq device's messages become values; the decoders
+    check what the flags say."""
+    try:
+        if args.csv:
+            return CsvDecoder(args.csv.split(","))
+        if args.json:
+            return JsonDecoder()
+        if args.binary:
+            pairs = (pair.partition("=") for pair in args.binary.split(","))
+            return BinaryFrameDecoder({byte: name for byte, _, name in pairs})
+    except ValueError as error:
+        flag = "--csv" if args.csv else "--binary"
+        raise ValueError(f"{flag} {args.csv or args.binary}: {error}") from None
     return KeyValueDecoder()
 
 
@@ -544,9 +552,8 @@ def list_ids(sources: Sequence[Source], wait: float = 10.0) -> dict[str, object]
         )
 
     async def first(source: Source) -> dict[str, object]:
-        snapshot = getattr(source, "snapshot", None)
-        if snapshot is not None:
-            return await snapshot()
+        if isinstance(source, Listable):
+            return await source.snapshot()
         updates = source.updates()
         try:
             async with asyncio.timeout(wait):
@@ -569,7 +576,7 @@ def list_ids(sources: Sequence[Source], wait: float = 10.0) -> dict[str, object]
     try:
         return asyncio.run(every())
     except Exception as error:
-        if type(error).__name__ == "Failed":  # sources._poll, which needs aiohttp
+        if isinstance(error, SourceError):
             raise ValueError(str(error)) from None
         raise
 

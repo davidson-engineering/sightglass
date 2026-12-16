@@ -14,21 +14,7 @@ SOURCE_KEYS = {
     "ads": {"file", "target", "variables", "types", "ip", "interval", "timeout"},
     "zmq": {"endpoint", "pattern", "bind", "decoder", "fields", "names"},
     "serial": {"port", "baudrate", "decoder", "fields", "names"},
-    "influxdb": {
-        "url",
-        "org",
-        "token",
-        "bucket",
-        "query",
-        "measurement",
-        "fields",
-        "tags",
-        "window",
-        "id_from",
-        "prefix",
-        "interval",
-        "timeout",
-    },
+    "influxdb": set(),  # InfluxSource's arguments: see source_keys
 }
 SOURCE_TYPES = tuple(SOURCE_KEYS)
 REST_OWN = {"headers", "timeout"}  # RestSource's, besides every Endpoint field
@@ -42,6 +28,12 @@ def source_keys(kind: str) -> set[str]:
         from ..sources.rest import Endpoint
 
         return {f.name for f in fields(Endpoint)} | REST_OWN
+    if kind == "influxdb":  # the constructor's arguments
+        from inspect import signature
+
+        from ..sources.influx import InfluxSource
+
+        return set(signature(InfluxSource).parameters)
     return SOURCE_KEYS[kind]
 
 
@@ -88,39 +80,28 @@ def _ads(table: dict[str, Any], where: str, base: Path) -> Source:
     ``target`` and ``variables`` say it here. Never writes to the PLC."""
     from .. import AdsSource
 
-    options: dict[str, Any] = {}
-    for key in ("interval", "timeout"):
-        if key in table:
-            options[key] = number(table, key, 1.0, where)
+    options = {key: table[key] for key in ("interval", "timeout") if key in table}
+    options.setdefault("interval", 1.0)
     if "file" in table:
         if not isinstance(table["file"], str):
             raise ValueError(f"file in {where} must be a path")
         if {"target", "variables", "types", "ip"} & table.keys():
             raise ValueError(f"{where}: with a file, the PLC is described in the file")
-        try:
+    else:
+        if isinstance(table.get("variables"), dict):
+            for name, given in table["variables"].items():
+                if isinstance(given, dict) and given.get("write") is True:
+                    raise ValueError(  # this loader's policy, not AdsSource's
+                        f"{where} never writes to the PLC; drop write = true "
+                        f"from {name}"
+                    )
+        options.update({k: table[k] for k in ("types", "ip") if k in table})
+    try:  # AdsSource checks its own options, and doesn't know ``where``
+        if "file" in table:
             return AdsSource.from_file(base / table["file"], **options)
-        except OSError as error:
-            raise ValueError(f"{where}: {error}") from None
-    target = table.get("target")
-    if not isinstance(target, str) or not target:
-        raise ValueError(f"{where} needs a target (the AMS net id) or a file")
-    variables = table.get("variables")
-    if not isinstance(variables, list | dict) or not variables:
-        raise ValueError(
-            f'variables in {where} must be names (["MAIN.*"]) or a table of types'
-        )
-    if isinstance(variables, dict):
-        for name, given in variables.items():
-            if isinstance(given, dict) and given.get("write") is True:
-                raise ValueError(
-                    f"{where} never writes to the PLC; drop write = true from {name}"
-                )
-    for key in ("types", "ip"):
-        if key in table:
-            if not isinstance(table[key], str):
-                raise ValueError(f"{key} in {where} must be text")
-            options[key] = table[key]
-    return AdsSource(target, variables, **options)
+        return AdsSource(table.get("target", ""), table.get("variables"), **options)
+    except ValueError as error:
+        raise ValueError(f"{where}: {error}") from None
 
 
 def _decoder(table: dict[str, Any], where: str) -> Decoder:
@@ -134,26 +115,19 @@ def _decoder(table: dict[str, Any], where: str) -> Decoder:
     for key, wanted in (("fields", "csv"), ("names", "binary")):
         if key in table and kind != wanted:
             raise ValueError(f'{key} in {where} goes with decoder = "{wanted}"')
-    if kind == "csv":
-        fields = table.get("fields")
-        if (
-            not isinstance(fields, list)
-            or not fields
-            or not all(isinstance(f, str) for f in fields)
-        ):
-            raise ValueError(f"{where}: decoder csv needs fields, a list of ids")
-        return CsvDecoder(fields)
-    if kind == "binary":
-        names = table.get("names")
-        if (
-            not isinstance(names, dict)
-            or not names
-            or not all(k.isdigit() and isinstance(v, str) for k, v in names.items())
-        ):
-            raise ValueError(
-                f'{where}: decoder binary needs names, a table like {{ "1" = "X" }}'
-            )
-        return BinaryFrameDecoder({int(byte): name for byte, name in names.items()})
+    if kind == "csv" and "fields" not in table:
+        raise ValueError(f"{where}: decoder csv needs fields, a list of ids")
+    if kind == "binary" and "names" not in table:
+        raise ValueError(
+            f'{where}: decoder binary needs names, a table like {{ "1" = "X" }}'
+        )
+    try:  # these check their own options, and don't know ``where``
+        if kind == "csv":
+            return CsvDecoder(table["fields"])
+        if kind == "binary":
+            return BinaryFrameDecoder(table["names"])
+    except ValueError as error:
+        raise ValueError(f"{where}: {error}") from None
     return JsonDecoder() if kind == "json" else KeyValueDecoder()
 
 
@@ -187,39 +161,13 @@ def _serial(table: dict[str, Any], where: str, base: Path) -> Source:
 def _influxdb(table: dict[str, Any], where: str, base: Path) -> Source:
     from .. import InfluxSource
 
-    for key in ("url", "org", "token", "bucket", "query", "measurement", "prefix"):
-        if not isinstance(table.get(key, ""), str):
-            raise ValueError(f"{key} in {where} must be text")
-    for key in ("url", "org", "token"):
-        if not table.get(key):
-            raise ValueError(f"{where} needs a {key}")
-    if bool(table.get("bucket")) == bool(table.get("query")):
-        raise ValueError(f"{where} needs a bucket or a query, and not both")
-    for key in ("fields", "id_from"):
-        value = table.get(key, [])
-        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
-            raise ValueError(f"{key} in {where} must be a list of names")
-    tags = table.get("tags", {})
-    if not isinstance(tags, dict) or not all(isinstance(v, str) for v in tags.values()):
-        raise ValueError(f"tags in {where} must be a table of text")
-    options: dict[str, Any] = {
-        key: table[key] for key in ("measurement", "prefix") if key in table
-    }
-    if table.get("id_from"):
-        options["id_from"] = table["id_from"]
-    return InfluxSource(
-        table["url"],
-        org=table["org"],
-        token=table["token"],
-        bucket=table.get("bucket", ""),
-        query=table.get("query", ""),
-        fields=table.get("fields", []),
-        tags=tags,
-        window=number(table, "window", 60.0, where),
-        interval=number(table, "interval", 1.0, where),
-        timeout=number(table, "timeout", 10.0, where),
-        **options,
-    )
+    options = {key: value for key, value in table.items() if key != "type"}
+    for key in ("url", "org", "token"):  # InfluxSource says which is missing
+        options.setdefault(key, "")
+    try:  # it checks its own options, and doesn't know ``where``
+        return InfluxSource(options.pop("url"), **options)
+    except ValueError as error:
+        raise ValueError(f"{where}: {error}") from None
 
 
 SOURCES = {

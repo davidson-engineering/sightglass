@@ -7,6 +7,10 @@ described on the project's GitHub releases page.
 
 ## [Unreleased]
 
+### Added
+
+- `SourceError`, which a source raises for a failure it can explain (`--list` reports it as one line), and the protocols `Declaring` (`elements`), `Polling` (`feeds`), `Listable` (`snapshot`) and `Writable` (`claims` and `write`), naming what a source may also do. A source still inherits from nothing: having the methods is enough.
+
 ### Changed
 
 - A `Monitor`'s `max_elements` and `history` are set when it is made; setting either after `start()`, `run()` or `serve()` raises `RuntimeError` naming it, and `Monitor(max_elements=...)` below 1 raises `ValueError` (a config file's `max_elements = 0.5` is refused too). `history=` also takes a `History`.
@@ -14,11 +18,14 @@ described on the project's GitHub releases page.
 
 ### Fixed
 
+- An ADS source's options are checked in `AdsSource` and `AdsSource.from_file`, whatever they come from: each `ValueError` starts with the option's name (`target: expected an AMS net id ...`, `variables:`, `interval:`, `timeout:`, `allow_writes: needs a variable marked write = true`). `--allow-writes` needing `--token` stays a command-line rule, and a config file never writing to a PLC stays the loader's.
+- An InfluxDB source's options are checked in `InfluxSource`, whatever they come from: each `ValueError` starts with the option's name (`bucket: give a bucket, or a query (...)`), for `url`, `org`, `token`, text, list and table options and `interval`, `timeout` and `window`. A config file adds `[[source]] N:` and takes every `InfluxSource` argument as a key.
 - A config file's REST `url` without `http://` or `https://` (`url = "localhost:8000"`), or an empty one, fails to load with one line naming the `[[source]]`, as `--rest` already refused it. `Endpoint` and `RestSource` raise `ValueError` for the same, and for an `accept`, `include`, `exclude`, `rate` or `headers` of the wrong kind, each message starting with the option's name (`url: wants an http:// or https:// URL`). A config file takes every `Endpoint` field as a key, and the command line adds the flag to the same messages.
 - An update with an empty id, or an id with an empty part between dots (`""`, `x.`, `.y`, `a..b`), no longer stops a dashboard fed through a pipe, or makes `POST /update` answer 500. The id is rejected and counted, as an id `strict` refuses is, and the rest of the update still applies.
 - A config file's `trend` panel with an id containing a space, such as `ids = ["CPU Temp"]`, fails to load with one line naming the panel. Before, it loaded and plotted nothing, because a page's `data-plot` separates ids with spaces.
 - `TextFormat` with a negative `precision` or `width`, and `LogMonitor` with `lines` below 1, raise `ValueError` when made. Before, the format failed on every value it was given, and the log showed nothing.
 - `--config` names a file it can't read (`can't read nope.toml: No such file or directory`), and a REST source's bad `interval` names its `[[source]]` once, not twice.
+- A config file's `binary` decoder with a byte outside 0 to 255 or an empty name, or a `csv` decoder with an empty field, fails to load with one line naming the `[[source]]`, with the same message as `--binary` and `--csv`; a byte key with spaces (`" 1 "`) now works, and `names = {}` is accepted as `BinaryFrameDecoder()` accepts it. `CsvDecoder` and `BinaryFrameDecoder` check all their options (a byte that isn't a number, a non-text name, an empty `separator`, a `scale` of 0), each message starting with what is wrong, and strip spaces from names.
 - Values that could never work are refused at start, in one line naming the option: `--binary` with a byte outside 0 to 255 or an empty name, `--csv` with an empty field name, and `--stale-after` of 0 or less. `CsvDecoder`, `BinaryFrameDecoder` and `WebDashboard(stale_after=...)` raise `ValueError` for the same, so config files and Python callers get the same checks.
 - `sightglass --port` outside 0 to 65535 (with `--config` or `--demo` too) prints one error line instead of a traceback, and `WebDashboard(port=...)` raises `ValueError` for one.
 - `LogHandler` sends a logged exception as one line ending with its error, `ERROR job 42 failed (KeyError: 'missing')`, instead of the whole traceback, which filled a log panel with stack frames and cut the error off in the terminal. A message of several lines is joined into one. The program's other log handlers still get the traceback.

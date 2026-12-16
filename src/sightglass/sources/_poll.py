@@ -14,7 +14,7 @@ from typing import Any
 
 import aiohttp
 
-from ..monitor import Update
+from ..monitor import SourceError, Update
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +22,7 @@ BLANK = ""  # shows as nothing, and is a gap, not a number, in a plot
 OFF_LOOP_BYTES = 256 * 1024  # replies over this are parsed in a worker thread
 
 
-class Failed(Exception):
+class Failed(SourceError):
     """A poll that produced no values; the message says why."""
 
 

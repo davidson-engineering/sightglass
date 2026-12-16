@@ -472,3 +472,30 @@ def test_history_and_max_elements_are_given_to_the_monitor_when_made():
     monitor, _, _ = build(args("--max-elements", "7", "--history", "60"))
     assert monitor.max_elements == 7
     assert monitor.history is not None and monitor.history.seconds == 60
+
+
+def test_list_ids_reports_a_source_error_as_one_line():
+    import sightglass
+    from sightglass import cli
+
+    class Broken:
+        async def updates(self):
+            raise sightglass.SourceError("no luck")
+            yield []
+
+    with pytest.raises(ValueError, match="no luck"):
+        cli.list_ids([Broken()])
+
+
+def test_list_ids_asks_a_listable_source_for_its_snapshot():
+    from sightglass import cli
+
+    class Plain:
+        async def snapshot(self):
+            return {"x": 1}
+
+        async def updates(self):
+            raise AssertionError("snapshot should be used")
+            yield []
+
+    assert cli.list_ids([Plain()]) == {"x": 1}
