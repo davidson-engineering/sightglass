@@ -13,8 +13,14 @@ _Avoid_: key, tag, signal name, variable (except for a PLC's own variables)
 
 **Value**:
 What is sent for an id at one moment: a number, text, a flag, or several fields.
-A blank value clears what an id shows.
+Text is read as a number, or as on or off, by the same rules wherever it is
+shown: text that reads as a number counts as that number.
 _Avoid_: reading, sample, datapoint
+
+**Blank**:
+A value that shows nothing: none, empty text, or a number that is not finite. A
+blank value clears what an id shows, and a plot shows a gap for it.
+_Avoid_: null, empty, missing
 
 **Id pattern**:
 A text that names a set of ids, where `*` stands for any characters and every
