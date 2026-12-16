@@ -41,6 +41,12 @@ def finite(number: float) -> float | None:
     return number if math.isfinite(number) else None
 
 
+def _check_finite(**settings: float | None) -> None:
+    for name, number in settings.items():
+        if number is not None and not math.isfinite(number):
+            raise ValueError(f"{name} must be a finite number, not {number}")
+
+
 class Element:
     """Base class for everything a monitor displays."""
 
@@ -119,6 +125,7 @@ class TextElement(Element):
         border: bool = False,
     ):
         super().__init__(id, label=label, border=border)
+        _check_finite(scale=scale)
         self.caption = caption
         self.units = units
         self.scale = scale
@@ -167,6 +174,7 @@ class ProgressBar(Element):
         border: bool = False,
     ):
         super().__init__(id, label=label, border=border)
+        _check_finite(total=total)
         if total <= 0:
             raise ValueError("total must be positive")
         self.total = total
@@ -229,6 +237,7 @@ class RangeBar(Element):
         border: bool = False,
     ):
         super().__init__(id, label=label, border=border)
+        _check_finite(min=min, max=max, scale=scale)
         if max <= min:
             raise ValueError("max must be greater than min")
         self.min = min
@@ -326,6 +335,7 @@ class Sparkline(Element):
         border: bool = False,
     ):
         super().__init__(id, label=label, border=border)
+        _check_finite(interval=interval, scale=scale)
         if points < 2:
             raise ValueError("points must be at least 2")
         if interval is not None and interval <= 0:
