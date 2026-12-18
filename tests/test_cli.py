@@ -27,6 +27,12 @@ from sightglass.monitor import MAX_ELEMENTS
 
 from .conftest import run_cli, stop
 
+# AdsSource checks these, and loading it loads pyads, which on Windows needs
+# TwinCAT's ADS router: without one, that is the error the command prints.
+NEEDS_PYADS = pytest.mark.skipif(
+    sys.platform == "win32", reason="pyads needs TwinCAT's ADS router on Windows"
+)
+
 
 def args(*argv):
     return parser().parse_args(argv)
@@ -126,10 +132,15 @@ def test_build_reads_piped_stdin(monkeypatch):
         (["--stale-after", "0"], "--stale-after must be a positive number"),
         (["--max-elements", "0"], "--max-elements must be at least 1"),
         (["--vars", "MAIN.*"], "--vars and --allow-writes go with --ads"),
-        (["--ads", "5.1.2.3.1.1"], "--ads needs --vars naming what to show"),
-        (
+        pytest.param(
+            ["--ads", "5.1.2.3.1.1"],
+            "--ads needs --vars naming what to show",
+            marks=NEEDS_PYADS,
+        ),
+        pytest.param(
             ["--ads", "5.1.2.3.1.1", "--vars", "MAIN.*", "--allow-writes"],
             "--allow-writes needs an interface file",
+            marks=NEEDS_PYADS,
         ),
         (["--ads", "plc.toml", "--allow-writes"], "--allow-writes needs --token"),
     ],
@@ -435,7 +446,11 @@ def test_pipe_survives_an_empty_id():
 
 @pytest.mark.parametrize(
     ("path", "reason"),
-    [("nope.toml", "No such file or directory"), (".", "Is a directory")],
+    [
+        ("nope.toml", "No such file or directory"),
+        # Windows refuses to open a directory as a file with "Permission denied".
+        (".", "Permission denied" if sys.platform == "win32" else "Is a directory"),
+    ],
 )
 def test_a_config_file_that_cant_be_read_is_named(tmp_path, path, reason, capsys):
     from sightglass.cli import main
