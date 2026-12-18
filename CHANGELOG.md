@@ -7,8 +7,15 @@ described on the project's GitHub releases page.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-17
+
+### Breaking
+
+- A decoder of your own written for `docs/extending.md` must rename its methods: a `Decoder` subclass implements `_feed` in place of `feed`, and a `LineDecoder` subclass `_decode_line` in place of `decode_line`. Callers still use `feed` and `decode`, which now return the updates together with the lines they couldn't read (`.unread`).
+
 ### Added
 
+- `JsonOrPairsDecoder`, the format a pipe into `sightglass` reads by default: a JSON object, or `key=value` pairs, per line.
 - `SourceError`, which a source raises for a failure it can explain (`--list` reports it as one line), and the protocols `Declaring` (`elements`), `Polling` (`feeds`), `Listable` (`snapshot`) and `Writable` (`claims` and `write`), naming what a source may also do. A source still inherits from nothing: having the methods is enough.
 
 ### Changed
@@ -18,6 +25,13 @@ described on the project's GitHub releases page.
 
 ### Fixed
 
+- `POST /update` with a line it can't read answers 400 naming the line's number and why, and applies nothing from that request.
+- An element setting that is NaN or an infinity (`ProgressBar(total=...)`, `RangeBar(min=..., max=...)`, a `scale`, a `Sparkline`'s `interval`) raises `ValueError` naming it when the element is made. Before, every page opened afterwards froze with no error. If sending to a page fails for any other reason, the page now shows it is disconnected instead of freezing.
+- A lamp or `data-mode="state"` binding reads text that is a number by its value: `"0.0"` and `" -0 "` are off, `"2"` is on. Before, any such text but `"0"` lit the lamp.
+- `Table.update` given a row that isn't a mapping, or a column the table doesn't have, rejects the whole update without changing any cell. Before, it raised out of `Monitor.update` and could leave the table half updated.
+- A `Client` warns once per outage that it is dropping updates, then says how many it dropped when the dashboard is back, and how many were unsent or dropped when it closes.
+- A terminal box whose title is wider than the box shortens the title instead of drawing its top line past the right edge.
+- `sightglass --demo launch` starts its feeder processes on Python 3.14 and later on Linux, where the new default way of starting them needs a Unix socket some sandboxes refuse.
 - An ADS source's options are checked in `AdsSource` and `AdsSource.from_file`, whatever they come from: each `ValueError` starts with the option's name (`target: expected an AMS net id ...`, `variables:`, `interval:`, `timeout:`, `allow_writes: needs a variable marked write = true`). `--allow-writes` needing `--token` stays a command-line rule, and a config file never writing to a PLC stays the loader's.
 - An InfluxDB source's options are checked in `InfluxSource`, whatever they come from: each `ValueError` starts with the option's name (`bucket: give a bucket, or a query (...)`), for `url`, `org`, `token`, text, list and table options and `interval`, `timeout` and `window`. A config file adds `[[source]] N:` and takes every `InfluxSource` argument as a key.
 - A config file's REST `url` without `http://` or `https://` (`url = "localhost:8000"`), or an empty one, fails to load with one line naming the `[[source]]`, as `--rest` already refused it. `Endpoint` and `RestSource` raise `ValueError` for the same, and for an `accept`, `include`, `exclude`, `rate` or `headers` of the wrong kind, each message starting with the option's name (`url: wants an http:// or https:// URL`). A config file takes every `Endpoint` field as a key, and the command line adds the flag to the same messages.

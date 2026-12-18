@@ -71,7 +71,7 @@ if TYPE_CHECKING:
     from .sources.zeromq import ZmqSource
     from .web import WebDashboard
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 # Classes that need an optional dependency are imported on first use.
 _OPTIONAL = {
