@@ -56,13 +56,15 @@ class _Queue:
 
     def add(self, updates: Iterable[Mapping[str, Any]]) -> tuple[int, bool]:
         """Queue updates. Returns how many of the oldest were dropped past
-        ``max_pending``, and whether this is the first drop of the outage."""
+        ``max_pending``, and whether this is the first drop of the outage.
+
+        ``max_pending`` counts the updates not in a post in flight: those stay
+        until the post ends, so counting them would drop the newest instead.
+        """
         self.pending.extend(dict(update) for update in updates)
-        overflow = len(self.pending) - self.max_pending
+        overflow = len(self.pending) - self._sending - self.max_pending
         if overflow <= 0:
             return 0, False
-        # The oldest not being sent: removing ones in flight would make the
-        # send remove as many unsent ones when it finishes.
         del self.pending[self._sending : self._sending + overflow]
         self.dropped += overflow
         first = not self._warned
@@ -123,8 +125,8 @@ class Client:
             ``http://`` or ``https://``; anything else raises ValueError.
         token: the dashboard's ``token``, if it has one.
         interval: seconds to gather updates before each send.
-        max_pending: updates kept while the dashboard is unreachable; the
-            oldest are dropped beyond this.
+        max_pending: updates kept while the dashboard is unreachable, not
+            counting a post in flight; the oldest are dropped beyond this.
         exit_timeout: how long to keep trying to deliver pending updates when
             the program exits.
     """

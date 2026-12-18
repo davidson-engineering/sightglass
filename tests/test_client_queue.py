@@ -41,8 +41,9 @@ def test_overflow_while_a_post_is_out_keeps_the_ones_in_flight():
     assert count == 2
     queue.add([{"n": n} for n in range(2, 8)])
     recovered, dropped = queue.sent()
-    assert (recovered, dropped) == (False, 5)
-    assert bodies(queue) == [{"n": 7}]  # the two sent went; the newest stayed
+    assert (recovered, dropped) == (False, 3)
+    # The two sent went; of the six added, the newest max_pending stayed.
+    assert bodies(queue) == [{"n": 5}, {"n": 6}, {"n": 7}]
 
 
 def test_a_post_that_failed_is_sent_again_and_the_outage_ends_when_it_goes():
@@ -89,4 +90,16 @@ def test_one_update_too_large_alone_is_refused_not_split():
     assert queue.next_post()[1] == 1  # the huge one, alone
     assert queue.too_large() is False  # it can't be split
     assert queue.sent() == (False, 0)  # the client drops it as refused
+    assert bodies(queue) == [{"n": 2}]
+
+
+def test_an_update_added_while_a_full_post_is_out_is_kept():
+    # The post in flight holds max_pending updates: a new one must not be
+    # the one dropped (#176).
+    queue = _Queue(max_pending=2)
+    queue.add([{"n": 0}, {"n": 1}])
+    _body, count = queue.next_post()
+    assert count == 2
+    assert queue.add([{"n": 2}]) == (0, False)
+    assert queue.sent() == (False, 0)
     assert bodies(queue) == [{"n": 2}]
