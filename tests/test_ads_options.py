@@ -3,7 +3,13 @@ the command line and a config file. What is not about the source's own
 arguments stays with the command line and the config loader, and is tested
 here as such."""
 
+import sys
+
 import pytest
+
+if sys.platform == "win32":
+    # Importing AdsSource loads pyads, which needs TwinCAT's router on Windows.
+    pytest.skip("ADS needs pyads' own router (Linux, macOS)", allow_module_level=True)
 
 from sightglass import AdsSource
 from sightglass.cli import build, parser
