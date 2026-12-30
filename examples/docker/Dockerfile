@@ -1,6 +1,6 @@
 # A dashboard server in a container. Anything that can make an HTTP request
 # (other containers, other machines) feeds it with POST /update.
-FROM python:3.13-slim
+FROM python:3.15-slim
 
 RUN pip install --no-cache-dir "sightglass[web]"
 
